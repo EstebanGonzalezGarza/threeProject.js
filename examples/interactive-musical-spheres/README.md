@@ -1,6 +1,21 @@
 # Musical Spheres
 
-An experimental audiovisual Three.js scene with iridescent physical spheres, an optional camera background, microphone-reactive motion, and pointer interaction.
+A musical adaptation of the official Three.js **Parallax Barrier** example.
+
+## Visual and technical reference
+
+The scene preserves the original example's core implementation:
+
+- 500 spheres using the original shared sphere geometry and environment-mapped material.
+- The original Pisa cubemap as both the scene background and sphere reflection.
+- The official `ParallaxBarrierEffect` stereo rendering pipeline.
+- The original mouse-driven camera movement and orbital sphere motion.
+
+Official reference: https://threejs.org/examples/webgl_effects_parallaxbarrier.html
+
+## Audio interaction
+
+Click anywhere in the scene to enable browser audio and play a short synthesized note. Horizontal position selects a note from a pentatonic scale; vertical position selects its register. Audio is generated locally with the Web Audio API. No microphone or camera permission is requested.
 
 ## Run inside this repository
 
@@ -11,22 +26,8 @@ npm install
 npm run dev
 ```
 
-Then open:
+Open:
 
 `http://localhost:8080/examples/interactive-musical-spheres/`
 
-The example imports the repository's local Three.js build through the import map.
-
-## Interaction
-
-- Select **Activar experiencia** to request camera and microphone access.
-- If permissions are declined or unavailable, the visual scene still runs.
-- Move the pointer to gently repel nearby spheres.
-- Click/tap the scene to create a new sphere.
-- Microphone input makes the spheres pulse in response to ambient sound.
-
-Camera and microphone streams are processed locally by the browser and are not uploaded by this example.
-
-## Notes
-
-This is an initial experimental implementation. It does not yet include hand/face landmark tracking, physical sphere-to-sphere collisions, or a production audio synthesis engine.
+The example imports the repository's local Three.js build, addon, and Pisa cubemap assets.
