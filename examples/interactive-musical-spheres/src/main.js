@@ -20,6 +20,9 @@ let audioContext = null;
 let masterGain = null;
 let reverb = null;
 let reverbGain = null;
+let echoDelay = null;
+let echoFeedback = null;
+let echoWet = null;
 let audioReady = false;
 
 document.addEventListener('pointermove', onPointerMove, { passive: true });
@@ -175,15 +178,23 @@ async function toggleHandCamera() {
   }
 
   if (!navigator.mediaDevices?.getUserMedia) {
-    status.textContent = 'Este navegador no permite acceder a la cámara';
+    status.textContent = 'Cámara no disponible: abrí el proyecto desde localhost';
     return;
   }
 
   button.disabled = true;
-  status.textContent = 'Solicitando permiso para usar la cámara…';
+  status.textContent = 'Esperando permiso de cámara…';
   try {
+    // Primero se enciende la cámara: así el navegador muestra el permiso enseguida.
+    cameraStream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } }
+    });
+    handVideo.srcObject = cameraStream;
+    await handVideo.play();
+    status.textContent = 'Cámara encendida · preparando detector de manos…';
+
     if (!handLandmarker) {
-      status.textContent = 'Cargando reconocimiento de manos…';
       const vision = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/+esm');
       const files = await vision.FilesetResolver.forVisionTasks(
         'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm'
@@ -203,22 +214,24 @@ async function toggleHandCamera() {
       }
     }
 
-    cameraStream = await navigator.mediaDevices.getUserMedia({
-      audio: false,
-      video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } }
-    });
-    handVideo.srcObject = cameraStream;
-    await handVideo.play();
     handTrackingActive = true;
     lastVideoTime = -1;
     button.textContent = 'Apagar cámara';
-    status.textContent = 'Dos manos activas · tocá las esferas con cualquier dedo';
+    status.textContent = 'Manos activas · usá las puntas de los diez dedos';
     trackHands();
   } catch (error) {
-    console.error('No se pudo iniciar el reconocimiento de manos:', error);
+    console.error('Error al activar la cámara o el detector:', error);
     cameraStream?.getTracks().forEach(track => track.stop());
     cameraStream = null;
-    status.textContent = 'No se pudo iniciar la cámara. Revisá el permiso del navegador.';
+    handVideo.srcObject = null;
+    const detail = error?.name === 'NotAllowedError'
+      ? 'Permiso denegado: habilitá la cámara para este sitio'
+      : error?.name === 'NotFoundError'
+        ? 'No se encontró una cámara conectada'
+        : error?.message
+          ? 'Error de cámara/detector: ' + error.message.slice(0, 90)
+          : 'No se pudo iniciar la cámara. Revisá el permiso del navegador.';
+    status.textContent = detail;
   } finally {
     button.disabled = false;
   }
@@ -267,81 +280,132 @@ function initAudio() {
   audioContext = new AudioContextClass();
 
   masterGain = audioContext.createGain();
-  masterGain.gain.value = 0.72;
+  masterGain.gain.value = 0.66;
   masterGain.connect(audioContext.destination);
 
-  // Reverberación generada localmente: no requiere archivos de audio externos.
+  // Reverberación larga y cálida, generada en el navegador.
   reverb = audioContext.createConvolver();
-  const reverbLength = Math.floor(audioContext.sampleRate * 7);
+  const reverbLength = Math.floor(audioContext.sampleRate * 9);
   const impulse = audioContext.createBuffer(2, reverbLength, audioContext.sampleRate);
-
   for (let channel = 0; channel < impulse.numberOfChannels; channel++) {
     const data = impulse.getChannelData(channel);
     for (let i = 0; i < reverbLength; i++) {
-      const fade = Math.pow(1 - i / reverbLength, 3.2);
+      const fade = Math.pow(1 - i / reverbLength, 2.35);
       data[i] = (Math.random() * 2 - 1) * fade;
     }
   }
-
   reverb.buffer = impulse;
   reverbGain = audioContext.createGain();
-  reverbGain.gain.value = 0.58;
+  reverbGain.gain.value = 0.68;
   reverb.connect(reverbGain);
   reverbGain.connect(audioContext.destination);
+
+  // Eco con repeticiones suaves y decrecientes.
+  echoDelay = audioContext.createDelay(1.5);
+  echoDelay.delayTime.value = 0.48;
+  echoFeedback = audioContext.createGain();
+  echoFeedback.gain.value = 0.34;
+  echoWet = audioContext.createGain();
+  echoWet.gain.value = 0.58;
+  echoDelay.connect(echoFeedback);
+  echoFeedback.connect(echoDelay);
+  echoDelay.connect(echoWet);
+  echoWet.connect(audioContext.destination);
 }
 
 function playBowlTone(sphere) {
-  if (!audioReady && !audioContext) return;
+  if (!audioContext) return;
 
-  // Notas pentatónicas y parciales resonantes inspirados en un cuenco metálico.
   const scale = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21];
   const index = sphere.userData.sphereIndex ?? 0;
   const semitones = scale[index % scale.length] + (Math.floor(index / scale.length) % 2) * 12;
   const fundamental = 110 * Math.pow(2, semitones / 12);
   const now = audioContext.currentTime;
+  const instrument = index % 3;
 
   const voiceBus = audioContext.createGain();
   voiceBus.gain.setValueAtTime(0.0001, now);
-  voiceBus.gain.exponentialRampToValueAtTime(0.22, now + 0.035);
-  voiceBus.gain.exponentialRampToValueAtTime(0.0001, now + 6.2);
+  voiceBus.gain.exponentialRampToValueAtTime(instrument === 0 ? 0.19 : 0.14, now + 0.025);
+  voiceBus.gain.exponentialRampToValueAtTime(0.0001, now + (instrument === 0 ? 8.5 : 5.8));
   voiceBus.connect(masterGain);
   voiceBus.connect(reverb);
+  voiceBus.connect(echoDelay);
 
-  const partials = [
-    { ratio: 1, level: 0.72 },
-    { ratio: 2.01, level: 0.24 },
-    { ratio: 3.96, level: 0.12 },
-    { ratio: 5.43, level: 0.065 },
-    { ratio: 6.8, level: 0.035 }
-  ];
+  if (instrument === 0) {
+    // Cuenco tibetano: parciales metálicos y batimientos lentos.
+    const partials = [
+      { ratio: 1, level: 0.72 },
+      { ratio: 2.01, level: 0.25 },
+      { ratio: 3.96, level: 0.13 },
+      { ratio: 5.43, level: 0.07 },
+      { ratio: 6.8, level: 0.04 }
+    ];
+    partials.forEach(({ ratio, level }, partialIndex) => {
+      const oscillator = audioContext.createOscillator();
+      const gain = audioContext.createGain();
+      oscillator.type = 'sine';
+      oscillator.frequency.setValueAtTime(fundamental * ratio, now);
+      if (partialIndex > 0) {
+        oscillator.frequency.linearRampToValueAtTime(fundamental * ratio * 0.997, now + 5);
+      }
+      gain.gain.value = level;
+      oscillator.connect(gain);
+      gain.connect(voiceBus);
+      oscillator.start(now);
+      oscillator.stop(now + 8.6);
+      oscillator.addEventListener('ended', () => {
+        oscillator.disconnect();
+        gain.disconnect();
+      }, { once: true });
+    });
+  } else if (instrument === 1) {
+    // Sitar: ataque pulsado, cuerda brillante y leve zumbido armónico.
+    [1, 2.02, 3.01, 4.08, 5.4].forEach((ratio, partialIndex) => {
+      const oscillator = audioContext.createOscillator();
+      const partialGain = audioContext.createGain();
+      const filter = audioContext.createBiquadFilter();
+      oscillator.type = partialIndex < 2 ? 'sawtooth' : 'triangle';
+      oscillator.frequency.setValueAtTime(fundamental * ratio, now);
+      oscillator.detune.setValueAtTime(partialIndex * 2.5, now);
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(3600 - partialIndex * 420, now);
+      filter.Q.value = 1.4;
+      partialGain.gain.setValueAtTime(0.0001, now);
+      partialGain.gain.exponentialRampToValueAtTime(0.18 / (partialIndex + 1), now + 0.012);
+      partialGain.gain.exponentialRampToValueAtTime(0.0001, now + 2.4 + partialIndex * 0.12);
+      oscillator.connect(filter);
+      filter.connect(partialGain);
+      partialGain.connect(voiceBus);
+      oscillator.start(now);
+      oscillator.stop(now + 2.7 + partialIndex * 0.12);
+      oscillator.addEventListener('ended', () => {
+        oscillator.disconnect();
+        filter.disconnect();
+        partialGain.disconnect();
+      }, { once: true });
+    });
+  } else {
+    // Tanpura: pulsos graves y quintas abiertas, con una cola meditativa.
+    [1, 1.5, 2, 3].forEach((ratio, partialIndex) => {
+      const oscillator = audioContext.createOscillator();
+      const gain = audioContext.createGain();
+      oscillator.type = partialIndex === 0 ? 'triangle' : 'sine';
+      oscillator.frequency.setValueAtTime(fundamental * ratio, now);
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.exponentialRampToValueAtTime(0.12 / (partialIndex + 1), now + 0.04);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 4.2);
+      oscillator.connect(gain);
+      gain.connect(voiceBus);
+      oscillator.start(now);
+      oscillator.stop(now + 4.3);
+      oscillator.addEventListener('ended', () => {
+        oscillator.disconnect();
+        gain.disconnect();
+      }, { once: true });
+    });
+  }
 
-  partials.forEach(({ ratio, level }, partialIndex) => {
-    const oscillator = audioContext.createOscillator();
-    const partialGain = audioContext.createGain();
-
-    oscillator.type = 'sine';
-    oscillator.frequency.setValueAtTime(fundamental * ratio, now);
-    // Un leve batimiento en los parciales superiores aporta vibración metálica.
-    if (partialIndex > 0) {
-      oscillator.frequency.linearRampToValueAtTime(
-        fundamental * ratio * 0.998,
-        now + 3.8
-      );
-    }
-
-    partialGain.gain.value = level;
-    oscillator.connect(partialGain);
-    partialGain.connect(voiceBus);
-    oscillator.start(now);
-    oscillator.stop(now + 6.25);
-    oscillator.addEventListener('ended', () => {
-      oscillator.disconnect();
-      partialGain.disconnect();
-    }, { once: true });
-  });
-
-  voiceBus.addEventListener('ended', () => voiceBus.disconnect());
-  window.setTimeout(() => voiceBus.disconnect(), 6800);
+  window.setTimeout(() => voiceBus.disconnect(), 11000);
 }
 
 function animate() {
