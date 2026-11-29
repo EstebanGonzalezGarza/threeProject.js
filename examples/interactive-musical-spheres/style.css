@@ -90,30 +90,23 @@ body.audio-ready #info span {
   line-height: 1.4;
 }
 
-#hand-camera {
+/* Capa de persona recortada: el fondo de la cámara ya es transparente. */
+#person-layer {
   position: fixed;
-  z-index: 1;
+  z-index: 2;
   inset: 0;
   display: block;
   width: 100vw;
   height: 100vh;
   opacity: 0;
-  object-fit: cover;
-  object-position: center;
-  transform: scaleX(-1);
-  border: 0;
-  border-radius: 0;
   pointer-events: none;
-  background: transparent;
-  filter: grayscale(1) contrast(1.15) brightness(0.78);
+  filter: grayscale(0.72) contrast(1.12) brightness(0.9);
   mix-blend-mode: screen;
-  -webkit-mask-image: radial-gradient(ellipse at center, #000 35%, rgba(0,0,0,0.82) 62%, transparent 100%);
-  mask-image: radial-gradient(ellipse at center, #000 35%, rgba(0,0,0,0.82) 62%, transparent 100%);
   transition: opacity 700ms ease;
 }
 
-body.camera-active #hand-camera {
-  opacity: 0.22;
+body.camera-active #person-layer {
+  opacity: 0.82;
 }
 
 #credit {
