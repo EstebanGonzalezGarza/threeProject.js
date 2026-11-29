@@ -93,6 +93,7 @@ function init() {
   effect.setSize(window.innerWidth || 2, window.innerHeight || 2);
 
   window.addEventListener('resize', onWindowResize);
+  createCameraControls();
   renderer.setAnimationLoop(animate);
 }
 
@@ -114,23 +115,144 @@ async function onPointerDown(event) {
   pointer.x = (event.clientX / window.innerWidth) * 2 - 1;
   pointer.y = -(event.clientY / window.innerHeight) * 2 + 1;
   raycaster.setFromCamera(pointer, camera);
-
   const intersections = raycaster.intersectObjects(spheres, false);
-  if (intersections.length === 0) return;
+  if (intersections.length) activateSphere(intersections[0].object);
+}
 
-  const selectedSphere = intersections[0].object;
-  selectedSphere.userData.flash = 1;
-
+async function activateSphere(sphere) {
+  if (!sphere) return;
+  sphere.userData.flash = 1;
   if (!audioContext) initAudio();
   if (!audioContext) return;
+  if (audioContext.state === 'suspended') await audioContext.resume();
+  audioReady = true;
+  playBowlTone(sphere);
+  document.body.classList.add('audio-ready');
+}
 
-  if (audioContext.state === 'suspended') {
-    await audioContext.resume();
+function onKeyDown(event) {
+  if (event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
+  const keyMap = { '1': 0, '2': 1, '3': 2, '4': 3, '5': 4, '6': 5, '7': 6, '8': 7, '9': 8, '0': 9 };
+  if (Object.prototype.hasOwnProperty.call(keyMap, event.key)) {
+    activateSphere(spheres[keyMap[event.key]]);
+  }
+}
+
+let handLandmarker = null;
+let cameraStream = null;
+let handVideo = null;
+let handTrackingActive = false;
+let lastVideoTime = -1;
+const fingertipContacts = new Map();
+
+function createCameraControls() {
+  const controls = document.createElement('div');
+  controls.id = 'interaction-controls';
+  controls.innerHTML = '<button id="camera-toggle" type="button">Activar cámara</button><span id="camera-status">Mouse y teclado 1–0 disponibles</span>';
+  document.body.appendChild(controls);
+  handVideo = document.createElement('video');
+  handVideo.id = 'hand-camera';
+  handVideo.autoplay = true;
+  handVideo.playsInline = true;
+  handVideo.muted = true;
+  handVideo.setAttribute('aria-hidden', 'true');
+  document.body.appendChild(handVideo);
+  document.getElementById('camera-toggle').addEventListener('click', toggleHandCamera);
+  document.addEventListener('keydown', onKeyDown);
+}
+
+async function toggleHandCamera() {
+  const button = document.getElementById('camera-toggle');
+  const status = document.getElementById('camera-status');
+  if (handTrackingActive) {
+    handTrackingActive = false;
+    cameraStream?.getTracks().forEach(track => track.stop());
+    cameraStream = null;
+    handVideo.srcObject = null;
+    button.textContent = 'Activar cámara';
+    status.textContent = 'Cámara apagada · Mouse y teclado activos';
+    return;
   }
 
-  audioReady = true;
-  playBowlTone(selectedSphere);
-  document.body.classList.add('audio-ready');
+  if (!navigator.mediaDevices?.getUserMedia) {
+    status.textContent = 'Este navegador no permite acceder a la cámara';
+    return;
+  }
+
+  button.disabled = true;
+  status.textContent = 'Solicitando permiso para usar la cámara…';
+  try {
+    if (!handLandmarker) {
+      status.textContent = 'Cargando reconocimiento de manos…';
+      const vision = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/+esm');
+      const files = await vision.FilesetResolver.forVisionTasks(
+        'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm'
+      );
+      handLandmarker = await vision.HandLandmarker.createFromOptions(files, {
+        baseOptions: {
+          modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',
+          delegate: 'GPU'
+        },
+        runningMode: 'VIDEO',
+        numHands: 2
+      });
+    }
+
+    cameraStream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } }
+    });
+    handVideo.srcObject = cameraStream;
+    await handVideo.play();
+    handTrackingActive = true;
+    lastVideoTime = -1;
+    button.textContent = 'Apagar cámara';
+    status.textContent = 'Dos manos activas · tocá las esferas con cualquier dedo';
+    trackHands();
+  } catch (error) {
+    console.error('No se pudo iniciar el reconocimiento de manos:', error);
+    cameraStream?.getTracks().forEach(track => track.stop());
+    cameraStream = null;
+    status.textContent = 'No se pudo iniciar la cámara. Revisá el permiso del navegador.';
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function trackHands() {
+  if (!handTrackingActive || !handLandmarker || handVideo.readyState < 2) {
+    if (handTrackingActive) requestAnimationFrame(trackHands);
+    return;
+  }
+
+  if (handVideo.currentTime !== lastVideoTime) {
+    lastVideoTime = handVideo.currentTime;
+    const result = handLandmarker.detectForVideo(handVideo, performance.now());
+    const tips = [4, 8, 12, 16, 20];
+    const activeContacts = new Set();
+
+    (result.landmarks || []).forEach((landmarks, handIndex) => {
+      tips.forEach((landmarkIndex) => {
+        const contactId = handIndex + '-' + landmarkIndex;
+        activeContacts.add(contactId);
+        const tip = landmarks[landmarkIndex];
+        pointer.set(1 - tip.x * 2, 1 - tip.y * 2);
+        raycaster.setFromCamera(pointer, camera);
+        const hits = raycaster.intersectObjects(spheres, false);
+        const sphere = hits.length ? hits[0].object : null;
+        const previous = fingertipContacts.get(contactId);
+        const currentId = sphere ? sphere.userData.sphereIndex : -1;
+        if (sphere && currentId !== previous) activateSphere(sphere);
+        fingertipContacts.set(contactId, currentId);
+      });
+    });
+
+    for (const contactId of fingertipContacts.keys()) {
+      if (!activeContacts.has(contactId)) fingertipContacts.delete(contactId);
+    }
+  }
+
+  requestAnimationFrame(trackHands);
 }
 
 function initAudio() {
@@ -145,7 +267,7 @@ function initAudio() {
 
   // Reverberación generada localmente: no requiere archivos de audio externos.
   reverb = audioContext.createConvolver();
-  const reverbLength = Math.floor(audioContext.sampleRate * 5.5);
+  const reverbLength = Math.floor(audioContext.sampleRate * 7);
   const impulse = audioContext.createBuffer(2, reverbLength, audioContext.sampleRate);
 
   for (let channel = 0; channel < impulse.numberOfChannels; channel++) {
@@ -158,7 +280,7 @@ function initAudio() {
 
   reverb.buffer = impulse;
   reverbGain = audioContext.createGain();
-  reverbGain.gain.value = 0.48;
+  reverbGain.gain.value = 0.58;
   reverb.connect(reverbGain);
   reverbGain.connect(audioContext.destination);
 }
@@ -176,7 +298,7 @@ function playBowlTone(sphere) {
   const voiceBus = audioContext.createGain();
   voiceBus.gain.setValueAtTime(0.0001, now);
   voiceBus.gain.exponentialRampToValueAtTime(0.22, now + 0.035);
-  voiceBus.gain.exponentialRampToValueAtTime(0.0001, now + 5.2);
+  voiceBus.gain.exponentialRampToValueAtTime(0.0001, now + 6.2);
   voiceBus.connect(masterGain);
   voiceBus.connect(reverb);
 
@@ -206,7 +328,7 @@ function playBowlTone(sphere) {
     oscillator.connect(partialGain);
     partialGain.connect(voiceBus);
     oscillator.start(now);
-    oscillator.stop(now + 5.25);
+    oscillator.stop(now + 6.25);
     oscillator.addEventListener('ended', () => {
       oscillator.disconnect();
       partialGain.disconnect();
@@ -214,7 +336,7 @@ function playBowlTone(sphere) {
   });
 
   voiceBus.addEventListener('ended', () => voiceBus.disconnect());
-  window.setTimeout(() => voiceBus.disconnect(), 5800);
+  window.setTimeout(() => voiceBus.disconnect(), 6800);
 }
 
 function animate() {
@@ -244,5 +366,8 @@ function animate() {
 window.addEventListener('beforeunload', () => {
   effect?.dispose();
   renderer?.dispose();
+  handTrackingActive = false;
+  cameraStream?.getTracks().forEach(track => track.stop());
+  handLandmarker?.close();
   audioContext?.close();
 });
