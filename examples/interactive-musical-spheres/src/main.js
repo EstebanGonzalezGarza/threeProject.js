@@ -33,9 +33,21 @@ let personLayer = null;
 let personLayerContext = null;
 let personLayerTexture = null;
 let personLayerPlane = null;
+let personLayerMaterial = null;
 let lastSegmentationTime = -Infinity;
 let segmentationMaskCanvas = null;
 let segmentationMaskContext = null;
+let personCompositeCanvas = null;
+let personCompositeContext = null;
+let depthEstimator = null;
+let depthInferenceBusy = false;
+let lastDepthTime = -Infinity;
+let depthInputCanvas = null;
+let depthInputContext = null;
+let depthCanvas = null;
+let depthContext = null;
+let depthTexture = null;
+let smoothedDepth = null;
 let handTrackingActive = false;
 let lastVideoTime = -1;
 const fingertipContacts = new Map();
@@ -176,7 +188,7 @@ function onKeyDown(event) {
 function createCameraControls() {
   const controls = document.createElement('div');
   controls.id = 'interaction-controls';
-  controls.innerHTML = '<button id="camera-toggle" type="button">Activar cámara</button><label id="person-opacity-control" for="person-opacity"><span>Transparencia</span><input id="person-opacity" type="range" min="40" max="85" value="68" step="1" aria-label="Transparencia de la silueta"></label><span id="camera-status" aria-live="polite" hidden></span>';
+  controls.innerHTML = '<button id="camera-toggle" type="button">Activar cámara</button><label id="person-opacity-control" for="person-opacity"><span>Opacidad</span><input id="person-opacity" type="range" min="40" max="85" value="68" step="1" aria-label="Transparencia de la silueta"></label><span id="camera-status" aria-live="polite" hidden></span>';
   document.body.appendChild(controls);
   handVideo = document.createElement('video');
   handVideo.id = 'hand-camera';
@@ -196,26 +208,72 @@ function createCameraControls() {
   document.body.appendChild(personLayer);
   resizePersonLayer();
 
-  // Textura 3D: la silueta queda detrás de las esferas cercanas.
+  // La persona deja de ser un plano a profundidad constante: cada vértice
+  // se desplaza según el mapa de profundidad estimada por píxel.
   personLayerTexture = new THREE.CanvasTexture(personLayer);
   personLayerTexture.colorSpace = THREE.SRGBColorSpace;
-  const personLayerMaterial = new THREE.MeshBasicMaterial({
-    map: personLayerTexture, transparent: true, opacity: 0.32,
-    depthTest: true, depthWrite: false, side: THREE.DoubleSide
+  depthCanvas = document.createElement('canvas');
+  depthContext = depthCanvas.getContext('2d', { alpha: false });
+  depthCanvas.width = 2;
+  depthCanvas.height = 2;
+  depthContext.fillStyle = '#808080';
+  depthContext.fillRect(0, 0, 2, 2);
+  depthTexture = new THREE.CanvasTexture(depthCanvas);
+  depthTexture.colorSpace = THREE.NoColorSpace;
+  personLayerMaterial = new THREE.ShaderMaterial({
+    uniforms: {
+      uColorMap: { value: personLayerTexture },
+      uDepthMap: { value: depthTexture },
+      uOpacity: { value: 0.68 },
+      uDepthStrength: { value: 2.4 }
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      uniform sampler2D uDepthMap;
+      uniform float uDepthStrength;
+      void main() {
+        vUv = uv;
+        float estimatedDepth = texture2D(uDepthMap, uv).r;
+        vec3 displaced = position;
+        displaced.z += (estimatedDepth - 0.5) * uDepthStrength;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(displaced, 1.0);
+      }
+    `,
+    fragmentShader: `
+      varying vec2 vUv;
+      uniform sampler2D uColorMap;
+      uniform float uOpacity;
+      void main() {
+        vec4 personPixel = texture2D(uColorMap, vUv);
+        if (personPixel.a < 0.035) discard;
+        gl_FragColor = vec4(personPixel.rgb, personPixel.a * uOpacity);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
+    transparent: true,
+    depthTest: true,
+    depthWrite: false,
+    side: THREE.DoubleSide
   });
-  personLayerPlane = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), personLayerMaterial);
+  // Malla suficientemente subdividida para que la profundidad varíe dentro del cuerpo.
+  personLayerPlane = new THREE.Mesh(new THREE.PlaneGeometry(1, 1, 160, 160), personLayerMaterial);
   personLayerPlane.frustumCulled = false;
   scene.add(personLayerPlane);
   updatePersonLayerPlane();
 
   segmentationMaskCanvas = document.createElement('canvas');
   segmentationMaskContext = segmentationMaskCanvas.getContext('2d', { alpha: true });
+  personCompositeCanvas = document.createElement('canvas');
+  personCompositeContext = personCompositeCanvas.getContext('2d', { alpha: true });
+  depthInputCanvas = document.createElement('canvas');
+  depthInputContext = depthInputCanvas.getContext('2d', { alpha: false });
   document.getElementById('camera-toggle').addEventListener('click', toggleHandCamera);
   document.addEventListener('pointermove', revealInteractionControls, { passive: true });
   document.addEventListener('pointerdown', revealInteractionControls, { passive: true });
   const opacityControl = document.getElementById('person-opacity');
   opacityControl.addEventListener('input', () => {
-    if (personLayerPlane) personLayerPlane.material.opacity = 1 - Number(opacityControl.value) / 100;
+    if (personLayerMaterial) personLayerMaterial.uniforms.uOpacity.value = Number(opacityControl.value) / 100;
   });
   document.addEventListener('keydown', onKeyDown);
 }
@@ -243,6 +301,7 @@ async function toggleHandCamera() {
     handVideo.pause();
     handVideo.srcObject = null;
     personLayerContext?.clearRect(0, 0, personLayer.width, personLayer.height);
+    personCompositeContext?.clearRect(0, 0, personCompositeCanvas.width, personCompositeCanvas.height);
     fingertipContacts.clear();
     button.textContent = 'Activar cámara';
     status.textContent = 'Cámara apagada · Mouse y teclado activos';
@@ -318,7 +377,7 @@ async function toggleHandCamera() {
         }
 
         if (!imageSegmenter) {
-          const personModel = 'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter_landscape/float16/latest/selfie_segmenter_landscape.tflite';
+          const personModel = 'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float16/latest/selfie_multiclass_256x256.tflite';
           const segmentOptions = {
             baseOptions: { modelAssetPath: personModel, delegate: 'GPU' },
             runningMode: 'VIDEO',
@@ -337,8 +396,9 @@ async function toggleHandCamera() {
 
       handTrackingActive = true;
       lastVideoTime = -1;
-      status.textContent = 'Cámara conectada · preparando silueta…';
+      status.textContent = 'Silueta activa · preparando profundidad 2.5D…';
       trackHands();
+      initializeDepthEstimator();
     } catch (detectorError) {
       console.error('La cámara funciona, pero no se pudo cargar el detector de manos:', detectorError);
       handTrackingActive = false;
@@ -393,10 +453,8 @@ function resizePersonLayer() {
 
 function updatePersonLayerPlane() {
   if (!personLayerPlane || !camera) return;
-  // Más lejos, más pequeña y semitransparente: se integra con la escena
-  // y reduce la separación estereoscópica que podía hacerla verse duplicada.
-  // Profundidad intermedia: el plano queda dentro del volumen de las 500 esferas.
-  // Con z de esferas entre -5 y 5, esta distancia permite oclusión desde ambos lados.
+  // Centro del volumen 2.5D: el shader desplaza cada píxel hacia delante/atrás.
+  // La profundidad relativa estimada no se interpreta como metros reales.
   const distance = 6.5;
   const height = 2 * distance * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
   const width = height * camera.aspect;
@@ -421,42 +479,55 @@ function drawCover(context, source, sourceWidth, sourceHeight, targetWidth, targ
 
 function renderPersonLayer(timestamp) {
   if (!imageSegmenter || !personLayerContext || handVideo.readyState < 2) return;
-  // Limitar segmentación a 8 fps para no saturar el procesamiento de audio y manos.
-  if (timestamp - lastSegmentationTime < 125) return;
+  if (timestamp - lastSegmentationTime < 100) return; // objetivo: hasta 10 fps
   lastSegmentationTime = timestamp;
 
   try {
     imageSegmenter.segmentForVideo(handVideo, timestamp, (result) => {
-      // Selfie Segmenter: canal 0 = fondo, canal 1 = persona.
-      const confidenceMasks = result.confidenceMasks || [];
-      // Algunos modelos entregan dos canales (fondo/persona) y otros solo uno.
-      const mask = (confidenceMasks.length > 1 ? confidenceMasks[1] : confidenceMasks[0]) || result.categoryMask;
-      if (!mask) {
-        document.getElementById('camera-status').textContent = 'MediaPipe no entregó una máscara de persona';
+      const masks = result.confidenceMasks || [];
+      const categoryMask = result.categoryMask;
+      const referenceMask = masks[1] || masks[0] || categoryMask;
+      if (!referenceMask) {
+        document.getElementById('camera-status').textContent = 'MediaPipe no entregó una máscara';
         result.close?.();
         return;
       }
 
-      const maskWidth = mask.width;
-      const maskHeight = mask.height;
-      const floatValues = mask.getAsFloat32Array?.();
-      const byteValues = mask.getAsUint8Array?.();
-      const values = floatValues || byteValues;
-      if (!maskWidth || !maskHeight || !values?.length) {
-        console.warn('La máscara de persona llegó vacía o sin dimensiones.', mask);
+      const maskWidth = referenceMask.width;
+      const maskHeight = referenceMask.height;
+      if (!maskWidth || !maskHeight) {
+        result.close?.();
         return;
       }
-      if (!segmentationMaskCanvas || segmentationMaskCanvas.width !== maskWidth || segmentationMaskCanvas.height !== maskHeight) {
+
+      if (segmentationMaskCanvas.width !== maskWidth || segmentationMaskCanvas.height !== maskHeight) {
         segmentationMaskCanvas.width = maskWidth;
         segmentationMaskCanvas.height = maskHeight;
       }
 
+      // Selfie Multiclass: 0 fondo; 1 pelo; 2 piel corporal; 3 rostro;
+      // 4 ropa; 5 accesorios. Se unen las cinco clases de primer plano.
+      const classArrays = masks.map(mask => mask?.getAsFloat32Array?.() || null);
+      const categoryValues = categoryMask?.getAsUint8Array?.() || null;
+      const pixelCount = maskWidth * maskHeight;
       const imageData = segmentationMaskContext.createImageData(maskWidth, maskHeight);
-      for (let i = 0; i < values.length; i++) {
-        // Umbral suave para conservar bordes de pelo y ropa sin mostrar el fondo.
-        const rawValue = floatValues ? values[i] : (values[i] > 0 ? 1 : 0);
-        const confidence = Math.max(0, Math.min(1, (rawValue - 0.08) / 0.48));
-        const alpha = confidence * confidence * (3 - 2 * confidence);
+      for (let i = 0; i < pixelCount; i++) {
+        let confidence = 0;
+        if (classArrays.length > 1 && classArrays.some(Boolean)) {
+          for (let classIndex = 1; classIndex < Math.min(classArrays.length, 6); classIndex++) {
+            const values = classArrays[classIndex];
+            if (values) confidence = Math.max(confidence, values[i] || 0);
+          }
+        } else if (categoryValues) {
+          confidence = categoryValues[i] === 0 ? 0 : 1;
+        } else {
+          const values = masks[0]?.getAsFloat32Array?.();
+          confidence = values ? values[i] : 0;
+        }
+
+        // Transición suave en el borde sin expandir el fondo.
+        const t = THREE.MathUtils.clamp((confidence - 0.10) / 0.42, 0, 1);
+        const alpha = t * t * (3 - 2 * t);
         const offset = i * 4;
         imageData.data[offset] = 255;
         imageData.data[offset + 1] = 255;
@@ -465,77 +536,138 @@ function renderPersonLayer(timestamp) {
       }
       segmentationMaskContext.putImageData(imageData, 0, 0);
 
+      // Primero se combinan RGB y máscara en el mismo sistema de coordenadas.
+      // Después se escala/recorta una sola imagen: nunca se desalinean dos recortes.
+      const videoWidth = handVideo.videoWidth;
+      const videoHeight = handVideo.videoHeight;
+      if (personCompositeCanvas.width !== videoWidth || personCompositeCanvas.height !== videoHeight) {
+        personCompositeCanvas.width = videoWidth;
+        personCompositeCanvas.height = videoHeight;
+      }
+      personCompositeContext.clearRect(0, 0, videoWidth, videoHeight);
+      personCompositeContext.globalCompositeOperation = 'source-over';
+      personCompositeContext.drawImage(handVideo, 0, 0, videoWidth, videoHeight);
+      personCompositeContext.globalCompositeOperation = 'destination-in';
+      personCompositeContext.drawImage(segmentationMaskCanvas, 0, 0, videoWidth, videoHeight);
+      personCompositeContext.globalCompositeOperation = 'source-over';
+
       const ctx = personLayerContext;
       const width = personLayer.width;
       const height = personLayer.height;
       ctx.clearRect(0, 0, width, height);
-
-      // Recuperar el encuadre completo: el zoom se controla por el tamaño del plano 3D,
-      // no reduciendo el cuerpo dentro de la textura de cámara.
-      const subjectScale = 1.0;
-      const subjectWidth = width * subjectScale;
-      const subjectHeight = height * subjectScale;
-      const insetX = (width - subjectWidth) / 2;
-      const insetY = (height - subjectHeight) / 2;
-
-      ctx.save();
-      ctx.translate(width - insetX, insetY);
-      ctx.scale(-1, 1);
-      // Calcular UN solo recorte normalizado desde el video y reutilizarlo
-      // para la máscara. Nunca recortar video y máscara por separado:
-      // si sus proporciones difieren, la silueta queda desplazada y aparece un borde rectangular.
-      const videoAspect = handVideo.videoWidth / handVideo.videoHeight;
-      const targetAspect = subjectWidth / subjectHeight;
-      let cropX = 0;
-      let cropY = 0;
-      let cropWidth = 1;
-      let cropHeight = 1;
-
-      if (videoAspect > targetAspect) {
-        cropWidth = targetAspect / videoAspect;
-      } else {
-        cropHeight = videoAspect / targetAspect;
-      }
-
-      // Zoom moderado de la persona, manteniendo el plano transparente a pantalla completa.
-      const subjectZoom = 1.12;
-      cropWidth /= subjectZoom;
-      cropHeight /= subjectZoom;
-      cropX = (1 - cropWidth) / 2;
-      cropY = (1 - cropHeight) / 2;
-
+      const scale = Math.max(width / videoWidth, height / videoHeight);
+      const drawWidth = videoWidth * scale;
+      const drawHeight = videoHeight * scale;
       ctx.save();
       ctx.translate(width, 0);
       ctx.scale(-1, 1);
-      ctx.filter = 'blur(1.1px)';
-      ctx.drawImage(
-        handVideo,
-        cropX * handVideo.videoWidth,
-        cropY * handVideo.videoHeight,
-        cropWidth * handVideo.videoWidth,
-        cropHeight * handVideo.videoHeight,
-        0, 0, subjectWidth, subjectHeight
-      );
-      ctx.globalCompositeOperation = 'destination-in';
-      ctx.filter = 'blur(1.2px)';
-      ctx.drawImage(
-        segmentationMaskCanvas,
-        cropX * maskWidth,
-        cropY * maskHeight,
-        cropWidth * maskWidth,
-        cropHeight * maskHeight,
-        0, 0, subjectWidth, subjectHeight
-      );
-      ctx.restore();
       ctx.filter = 'none';
-      ctx.globalCompositeOperation = 'source-over';
+      ctx.drawImage(personCompositeCanvas,
+        (width - drawWidth) / 2, (height - drawHeight) / 2,
+        drawWidth, drawHeight);
+      ctx.restore();
+
       if (personLayerTexture) personLayerTexture.needsUpdate = true;
-      document.getElementById('camera-status').textContent = 'Silueta integrada · detección activa';
-      mask.close?.();
+      updateDepthMap(timestamp);
+      document.getElementById('camera-status').textContent =
+        depthEstimator ? 'Silueta 2.5D · profundidad estimada activa' : 'Silueta activa · profundidad cargando';
+      masks.forEach(mask => mask?.close?.());
+      categoryMask?.close?.();
       result.close?.();
     });
   } catch (error) {
-    console.warn('No se pudo actualizar la silueta de cámara:', error);
+    console.warn('No se pudo actualizar la silueta:', error);
+  }
+}
+
+async function initializeDepthEstimator() {
+  if (depthEstimator || !handTrackingActive) return;
+  const status = document.getElementById('camera-status');
+  try {
+    const transformers = await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.2');
+    const pipeline = transformers.pipeline;
+    if (!pipeline) throw new Error('No se encontró pipeline() en Transformers.js');
+
+    const modelId = 'onnx-community/depth-anything-v2-small';
+    if (navigator.gpu) {
+      try {
+        depthEstimator = await pipeline('depth-estimation', modelId, { device: 'webgpu' });
+      } catch (gpuError) {
+        console.warn('Depth Anything no pudo iniciar con WebGPU; se probará el backend automático.', gpuError);
+      }
+    }
+    if (!depthEstimator) {
+      depthEstimator = await pipeline('depth-estimation', modelId);
+    }
+    status.textContent = 'Profundidad 2.5D lista · estimación local en el navegador';
+  } catch (error) {
+    console.warn('No se pudo cargar Depth Anything V2:', error);
+    status.textContent = 'Silueta activa; profundidad 2.5D no disponible en este equipo/navegador.';
+  }
+}
+
+async function updateDepthMap(timestamp) {
+  if (!depthEstimator || depthInferenceBusy || !depthInputContext || !handVideo || handVideo.readyState < 2) return;
+  if (timestamp - lastDepthTime < 420) return;
+  lastDepthTime = timestamp;
+  depthInferenceBusy = true;
+
+  try {
+    // Inferencia reducida: conserva proporción de cámara y limita el coste por fotograma.
+    const inputWidth = 320;
+    const inputHeight = Math.max(192, Math.round(inputWidth * handVideo.videoHeight / handVideo.videoWidth));
+    if (depthInputCanvas.width !== inputWidth || depthInputCanvas.height !== inputHeight) {
+      depthInputCanvas.width = inputWidth;
+      depthInputCanvas.height = inputHeight;
+    }
+    depthInputContext.drawImage(handVideo, 0, 0, inputWidth, inputHeight);
+    const output = await depthEstimator(depthInputCanvas);
+    const tensor = output?.predicted_depth;
+    if (!tensor?.data || !tensor?.dims?.length) return;
+
+    const depthWidth = tensor.dims[tensor.dims.length - 1];
+    const depthHeight = tensor.dims[tensor.dims.length - 2];
+    const values = tensor.data;
+    const count = Math.min(values.length, depthWidth * depthHeight);
+    if (!depthWidth || !depthHeight || !count) return;
+
+    let min = Infinity;
+    let max = -Infinity;
+    for (let i = 0; i < count; i++) {
+      const value = values[i];
+      if (Number.isFinite(value)) {
+        min = Math.min(min, value);
+        max = Math.max(max, value);
+      }
+    }
+    if (!Number.isFinite(min) || !Number.isFinite(max) || max - min < 1e-6) return;
+
+    if (depthCanvas.width !== depthWidth || depthCanvas.height !== depthHeight) {
+      depthCanvas.width = depthWidth;
+      depthCanvas.height = depthHeight;
+      smoothedDepth = new Float32Array(depthWidth * depthHeight);
+    }
+    const depthImage = depthContext.createImageData(depthWidth, depthHeight);
+    for (let i = 0; i < count; i++) {
+      // Depth Anything entrega profundidad relativa, no metros. Se normaliza
+      // para desplazar la superficie dentro del volumen de las esferas.
+      const normalized = THREE.MathUtils.clamp((values[i] - min) / (max - min), 0, 1);
+      const previous = smoothedDepth?.[i] ?? normalized;
+      const stable = previous * 0.62 + normalized * 0.38;
+      smoothedDepth[i] = stable;
+      const gray = Math.round(stable * 255);
+      const offset = i * 4;
+      depthImage.data[offset] = gray;
+      depthImage.data[offset + 1] = gray;
+      depthImage.data[offset + 2] = gray;
+      depthImage.data[offset + 3] = 255;
+    }
+    depthContext.putImageData(depthImage, 0, 0);
+    depthTexture.needsUpdate = true;
+  } catch (error) {
+    console.warn('Falló una inferencia de profundidad; se reintentará en el siguiente ciclo:', error);
+  } finally {
+    depthInferenceBusy = false;
   }
 }
 
@@ -739,5 +871,9 @@ window.addEventListener('beforeunload', () => {
   cameraStream?.getTracks().forEach(track => track.stop());
   handLandmarker?.close();
   imageSegmenter?.close();
+  depthEstimator?.dispose?.();
+  personLayerTexture?.dispose();
+  depthTexture?.dispose();
+  personLayerMaterial?.dispose();
   audioContext?.close();
 });
