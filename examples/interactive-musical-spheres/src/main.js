@@ -26,8 +26,13 @@ let echoWet = null;
 let audioReady = false;
 
 let handLandmarker = null;
+let imageSegmenter = null;
 let cameraStream = null;
 let handVideo = null;
+let personLayer = null;
+let personLayerContext = null;
+let segmentationMaskCanvas = null;
+let segmentationMaskContext = null;
 let handTrackingActive = false;
 let lastVideoTime = -1;
 const fingertipContacts = new Map();
@@ -118,6 +123,7 @@ function onWindowResize() {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   effect.setSize(window.innerWidth, window.innerHeight);
+  resizePersonLayer();
 }
 
 function onPointerMove(event) {
@@ -164,8 +170,19 @@ function createCameraControls() {
   handVideo.muted = true;
   handVideo.setAttribute('aria-label', 'Vista previa de la cámara');
   handVideo.setAttribute('webkit-playsinline', 'true');
-  handVideo.style.display = 'block';
+  // El video queda oculto: la imagen visible será una capa con transparencia real.
+  handVideo.style.display = 'none';
   document.body.appendChild(handVideo);
+
+  personLayer = document.createElement('canvas');
+  personLayer.id = 'person-layer';
+  personLayer.setAttribute('aria-hidden', 'true');
+  personLayerContext = personLayer.getContext('2d', { alpha: true });
+  document.body.appendChild(personLayer);
+  resizePersonLayer();
+
+  segmentationMaskCanvas = document.createElement('canvas');
+  segmentationMaskContext = segmentationMaskCanvas.getContext('2d', { alpha: true });
   document.getElementById('camera-toggle').addEventListener('click', toggleHandCamera);
   document.addEventListener('keydown', onKeyDown);
 }
@@ -182,6 +199,7 @@ async function toggleHandCamera() {
     document.body.classList.remove('camera-active');
     handVideo.pause();
     handVideo.srcObject = null;
+    personLayerContext?.clearRect(0, 0, personLayer.width, personLayer.height);
     fingertipContacts.clear();
     button.textContent = 'Activar cámara';
     status.textContent = 'Cámara apagada · Mouse y teclado activos';
@@ -230,29 +248,49 @@ async function toggleHandCamera() {
 
     // La cámara permanece encendida aunque falle la descarga del detector.
     try {
-      if (!handLandmarker) {
+      if (!handLandmarker || !imageSegmenter) {
         const vision = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/+esm');
         const files = await vision.FilesetResolver.forVisionTasks(
           'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm'
         );
-        const handModel = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
-        const options = {
-          baseOptions: { modelAssetPath: handModel, delegate: 'GPU' },
-          runningMode: 'VIDEO',
-          numHands: 2
-        };
-        try {
-          handLandmarker = await vision.HandLandmarker.createFromOptions(files, options);
-        } catch (gpuError) {
-          console.warn('GPU no disponible; se probará CPU.', gpuError);
-          options.baseOptions.delegate = 'CPU';
-          handLandmarker = await vision.HandLandmarker.createFromOptions(files, options);
+
+        if (!handLandmarker) {
+          const handModel = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+          const handOptions = {
+            baseOptions: { modelAssetPath: handModel, delegate: 'GPU' },
+            runningMode: 'VIDEO',
+            numHands: 2
+          };
+          try {
+            handLandmarker = await vision.HandLandmarker.createFromOptions(files, handOptions);
+          } catch (gpuError) {
+            console.warn('GPU no disponible para manos; se probará CPU.', gpuError);
+            handOptions.baseOptions.delegate = 'CPU';
+            handLandmarker = await vision.HandLandmarker.createFromOptions(files, handOptions);
+          }
+        }
+
+        if (!imageSegmenter) {
+          const personModel = 'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/1/selfie_segmenter.tflite';
+          const segmentOptions = {
+            baseOptions: { modelAssetPath: personModel, delegate: 'GPU' },
+            runningMode: 'VIDEO',
+            outputCategoryMask: false,
+            outputConfidenceMasks: true
+          };
+          try {
+            imageSegmenter = await vision.ImageSegmenter.createFromOptions(files, segmentOptions);
+          } catch (gpuError) {
+            console.warn('GPU no disponible para segmentación; se probará CPU.', gpuError);
+            segmentOptions.baseOptions.delegate = 'CPU';
+            imageSegmenter = await vision.ImageSegmenter.createFromOptions(files, segmentOptions);
+          }
         }
       }
 
       handTrackingActive = true;
       lastVideoTime = -1;
-      status.textContent = 'Cámara y manos activas · usá las puntas de los diez dedos';
+      status.textContent = 'Cámara integrada · silueta y manos activas';
       trackHands();
     } catch (detectorError) {
       console.error('La cámara funciona, pero no se pudo cargar el detector de manos:', detectorError);
@@ -281,6 +319,78 @@ async function toggleHandCamera() {
   }
 }
 
+function resizePersonLayer() {
+  if (!personLayer || !personLayerContext) return;
+  const pixelRatio = Math.min(window.devicePixelRatio || 1, 1.25);
+  personLayer.width = Math.max(1, Math.round(window.innerWidth * pixelRatio));
+  personLayer.height = Math.max(1, Math.round(window.innerHeight * pixelRatio));
+  personLayerContext.setTransform(1, 0, 0, 1, 0, 0);
+}
+
+function drawCover(context, source, sourceWidth, sourceHeight, targetWidth, targetHeight) {
+  const scale = Math.max(targetWidth / sourceWidth, targetHeight / sourceHeight);
+  const drawWidth = sourceWidth * scale;
+  const drawHeight = sourceHeight * scale;
+  context.drawImage(
+    source,
+    (targetWidth - drawWidth) / 2,
+    (targetHeight - drawHeight) / 2,
+    drawWidth,
+    drawHeight
+  );
+}
+
+function renderPersonLayer(timestamp) {
+  if (!imageSegmenter || !personLayerContext || handVideo.readyState < 2) return;
+
+  try {
+    imageSegmenter.segmentForVideo(handVideo, timestamp, (result) => {
+      const mask = result.confidenceMasks?.[0];
+      if (!mask) return;
+
+      const maskWidth = mask.width;
+      const maskHeight = mask.height;
+      const values = mask.getAsFloat32Array();
+      if (!segmentationMaskCanvas || segmentationMaskCanvas.width !== maskWidth || segmentationMaskCanvas.height !== maskHeight) {
+        segmentationMaskCanvas.width = maskWidth;
+        segmentationMaskCanvas.height = maskHeight;
+      }
+
+      const imageData = segmentationMaskContext.createImageData(maskWidth, maskHeight);
+      for (let i = 0; i < values.length; i++) {
+        // Umbral suave para conservar bordes de pelo y ropa sin mostrar el fondo.
+        const confidence = Math.max(0, Math.min(1, (values[i] - 0.28) / 0.48));
+        const alpha = confidence * confidence * (3 - 2 * confidence);
+        const offset = i * 4;
+        imageData.data[offset] = 255;
+        imageData.data[offset + 1] = 255;
+        imageData.data[offset + 2] = 255;
+        imageData.data[offset + 3] = Math.round(alpha * 255);
+      }
+      segmentationMaskContext.putImageData(imageData, 0, 0);
+
+      const ctx = personLayerContext;
+      const width = personLayer.width;
+      const height = personLayer.height;
+      ctx.clearRect(0, 0, width, height);
+
+      // Video y máscara usan exactamente el mismo recorte y espejo.
+      ctx.save();
+      ctx.translate(width, 0);
+      ctx.scale(-1, 1);
+      drawCover(ctx, handVideo, handVideo.videoWidth, handVideo.videoHeight, width, height);
+      ctx.globalCompositeOperation = 'destination-in';
+      ctx.filter = 'blur(1.4px)';
+      drawCover(ctx, segmentationMaskCanvas, maskWidth, maskHeight, width, height);
+      ctx.restore();
+      ctx.filter = 'none';
+      ctx.globalCompositeOperation = 'source-over';
+    });
+  } catch (error) {
+    console.warn('No se pudo actualizar la silueta de cámara:', error);
+  }
+}
+
 function trackHands() {
   if (!handTrackingActive || !handLandmarker || handVideo.readyState < 2) {
     if (handTrackingActive) requestAnimationFrame(trackHands);
@@ -289,7 +399,9 @@ function trackHands() {
 
   if (handVideo.currentTime !== lastVideoTime) {
     lastVideoTime = handVideo.currentTime;
-    const result = handLandmarker.detectForVideo(handVideo, performance.now());
+    const frameTimestamp = performance.now();
+    const result = handLandmarker.detectForVideo(handVideo, frameTimestamp);
+    renderPersonLayer(frameTimestamp);
     const tips = [4, 8, 12, 16, 20];
     const activeContacts = new Set();
 
@@ -482,5 +594,6 @@ window.addEventListener('beforeunload', () => {
   handTrackingActive = false;
   cameraStream?.getTracks().forEach(track => track.stop());
   handLandmarker?.close();
+  imageSegmenter?.close();
   audioContext?.close();
 });
