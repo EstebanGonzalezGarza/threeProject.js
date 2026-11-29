@@ -171,7 +171,7 @@ function onKeyDown(event) {
 function createCameraControls() {
   const controls = document.createElement('div');
   controls.id = 'interaction-controls';
-  controls.innerHTML = '<button id="camera-toggle" type="button">Activar cámara</button><span id="camera-status">Mouse y teclado 1–0 disponibles</span><label class="visual-control">Brillo <input id="person-brightness" type="range" min="0.5" max="2.2" step="0.05" value="1.08"></label><label class="visual-control">Transparencia <input id="person-opacity" type="range" min="0.15" max="1" step="0.05" value="1"></label>';
+  controls.innerHTML = '<button id="camera-toggle" type="button">Activar cámara</button><span id="camera-status" aria-live="polite" hidden></span>';
   document.body.appendChild(controls);
   handVideo = document.createElement('video');
   handVideo.id = 'hand-camera';
@@ -194,12 +194,6 @@ function createCameraControls() {
   segmentationMaskCanvas = document.createElement('canvas');
   segmentationMaskContext = segmentationMaskCanvas.getContext('2d', { alpha: true });
   document.getElementById('camera-toggle').addEventListener('click', toggleHandCamera);
-  document.getElementById('person-brightness').addEventListener('input', (event) => {
-    document.documentElement.style.setProperty('--person-brightness', event.target.value);
-  });
-  document.getElementById('person-opacity').addEventListener('input', (event) => {
-    document.documentElement.style.setProperty('--person-opacity', event.target.value);
-  });
   document.addEventListener('keydown', onKeyDown);
 }
 
@@ -363,9 +357,11 @@ function renderPersonLayer(timestamp) {
   try {
     imageSegmenter.segmentForVideo(handVideo, timestamp, (result) => {
       // Selfie Segmenter: canal 0 = fondo, canal 1 = persona.
-      const mask = result.confidenceMasks?.[1] || result.categoryMask;
+      const confidenceMasks = result.confidenceMasks || [];
+      // Algunos modelos entregan dos canales (fondo/persona) y otros solo uno.
+      const mask = (confidenceMasks.length > 1 ? confidenceMasks[1] : confidenceMasks[0]) || result.categoryMask;
       if (!mask) {
-        document.getElementById('camera-status').textContent = 'Cámara visible en el círculo · MediaPipe no entregó máscara';
+        document.getElementById('camera-status').textContent = 'MediaPipe no entregó una máscara de persona';
         result.close?.();
         return;
       }
@@ -414,7 +410,7 @@ function renderPersonLayer(timestamp) {
       ctx.restore();
       ctx.filter = 'none';
       ctx.globalCompositeOperation = 'source-over';
-      document.getElementById('camera-status').textContent = 'Silueta integrada en pantalla · detección de manos activa';
+      document.getElementById('camera-status').textContent = 'Silueta integrada · detección activa';
       mask.close?.();
       result.close?.();
     });
