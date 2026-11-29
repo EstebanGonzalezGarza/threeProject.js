@@ -615,7 +615,7 @@ async function updateDepthMap(timestamp) {
   try {
     // Inferencia reducida: conserva proporción de cámara y limita el coste por fotograma.
     const inputWidth = 320;
-    const inputHeight = Math.max(192, Math.round(inputWidth * window.innerHeight / window.innerWidth));
+    const inputHeight = Math.max(128, Math.round(inputWidth * window.innerHeight / window.innerWidth));
     if (depthInputCanvas.width !== inputWidth || depthInputCanvas.height !== inputHeight) {
       depthInputCanvas.width = inputWidth;
       depthInputCanvas.height = inputHeight;
@@ -652,6 +652,7 @@ async function updateDepthMap(timestamp) {
       depthCanvas.width = depthWidth;
       depthCanvas.height = depthHeight;
       smoothedDepth = new Float32Array(depthWidth * depthHeight);
+      smoothedDepth.fill(Number.NaN);
     }
     const depthImage = depthContext.createImageData(depthWidth, depthHeight);
     for (let y = 0; y < depthHeight; y++) {
@@ -661,8 +662,8 @@ async function updateDepthMap(timestamp) {
         // Depth Anything entrega profundidad relativa, no metros. Se normaliza
         // para desplazar la superficie dentro del volumen de las esferas.
         const normalized = THREE.MathUtils.clamp((values[sourceIndex] - min) / (max - min), 0, 1);
-        const previous = smoothedDepth?.[sourceIndex] ?? normalized;
-        const stable = previous * 0.62 + normalized * 0.38;
+        const previous = smoothedDepth?.[sourceIndex];
+        const stable = Number.isFinite(previous) ? previous * 0.62 + normalized * 0.38 : normalized;
         smoothedDepth[sourceIndex] = stable;
         const gray = Math.round(stable * 255);
         const offset = destinationIndex * 4;
