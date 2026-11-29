@@ -17,6 +17,8 @@ let windowHalfY = window.innerHeight / 2;
 
 let audioContext = null;
 let masterGain = null;
+let reverb = null;
+let reverbGain = null;
 let audioReady = false;
 
 document.addEventListener('pointermove', onPointerMove, { passive: true });
@@ -55,14 +57,21 @@ function init() {
   scene.background = textureCube;
 
   const geometry = new THREE.SphereGeometry(0.1, 32, 16);
-  const material = new THREE.MeshBasicMaterial({
-    color: 0xffffff,
-    envMap: textureCube
-  });
 
   for (let i = 0; i < 500; i++) {
+    // Material individual para que el cambio de color afecte solo a la esfera tocada.
+    const material = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      envMap: textureCube
+    });
     const mesh = new THREE.Mesh(geometry, material);
     mesh.userData.sphereIndex = i;
+    mesh.userData.tint = new THREE.Color().setHSL(
+      (0.08 + (i % 7) * 0.105) % 1,
+      0.42,
+      0.68
+    );
+    mesh.userData.flash = 0;
 
     mesh.position.x = Math.random() * 10 - 5;
     mesh.position.y = Math.random() * 10 - 5;
@@ -101,7 +110,6 @@ function onPointerMove(event) {
 }
 
 async function onPointerDown(event) {
-  // Solo una esfera seleccionada puede disparar una nota.
   pointer.x = (event.clientX / window.innerWidth) * 2 - 1;
   pointer.y = -(event.clientY / window.innerHeight) * 2 + 1;
   raycaster.setFromCamera(pointer, camera);
@@ -110,77 +118,101 @@ async function onPointerDown(event) {
   if (intersections.length === 0) return;
 
   const selectedSphere = intersections[0].object;
+  selectedSphere.userData.flash = 1;
 
-  // El navegador permite iniciar audio después de una interacción real.
-  if (!audioContext) {
-    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-    if (!AudioContextClass) return;
-
-    audioContext = new AudioContextClass();
-    masterGain = audioContext.createGain();
-    masterGain.gain.value = 0.18;
-    masterGain.connect(audioContext.destination);
-  }
+  if (!audioContext) initAudio();
 
   if (audioContext.state === 'suspended') {
     await audioContext.resume();
   }
 
   audioReady = true;
-  playSphereTone(selectedSphere);
+  playBowlTone(selectedSphere);
   document.body.classList.add('audio-ready');
 }
 
-function playSphereTone(sphere) {
-  if (!audioReady || !audioContext || !masterGain) return;
+function initAudio() {
+  const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+  if (!AudioContextClass) return;
 
-  // Cada esfera tiene una nota estable dentro de una escala pentatónica.
+  audioContext = new AudioContextClass();
+
+  masterGain = audioContext.createGain();
+  masterGain.gain.value = 0.72;
+  masterGain.connect(audioContext.destination);
+
+  // Reverberación generada localmente: no requiere archivos de audio externos.
+  reverb = audioContext.createConvolver();
+  const reverbLength = Math.floor(audioContext.sampleRate * 5.5);
+  const impulse = audioContext.createBuffer(2, reverbLength, audioContext.sampleRate);
+
+  for (let channel = 0; channel < impulse.numberOfChannels; channel++) {
+    const data = impulse.getChannelData(channel);
+    for (let i = 0; i < reverbLength; i++) {
+      const fade = Math.pow(1 - i / reverbLength, 3.2);
+      data[i] = (Math.random() * 2 - 1) * fade;
+    }
+  }
+
+  reverb.buffer = impulse;
+  reverbGain = audioContext.createGain();
+  reverbGain.gain.value = 0.48;
+  reverb.connect(reverbGain);
+  reverbGain.connect(audioContext.destination);
+}
+
+function playBowlTone(sphere) {
+  if (!audioReady && !audioContext) return;
+
+  // Notas pentatónicas y parciales resonantes inspirados en un cuenco metálico.
   const scale = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21];
   const index = sphere.userData.sphereIndex ?? 0;
-  const semitones = scale[index % scale.length] + (Math.floor(index / scale.length) % 3) * 12;
-  const frequency = 130.81 * Math.pow(2, semitones / 12);
-
+  const semitones = scale[index % scale.length] + (Math.floor(index / scale.length) % 2) * 12;
+  const fundamental = 110 * Math.pow(2, semitones / 12);
   const now = audioContext.currentTime;
-  const oscillator = audioContext.createOscillator();
-  const voiceGain = audioContext.createGain();
 
-  // Retardo con realimentación: produce ecos suaves que se apagan gradualmente.
-  const delay = audioContext.createDelay(1);
-  const feedback = audioContext.createGain();
-  const echoLevel = audioContext.createGain();
+  const voiceBus = audioContext.createGain();
+  voiceBus.gain.setValueAtTime(0.0001, now);
+  voiceBus.gain.exponentialRampToValueAtTime(0.22, now + 0.035);
+  voiceBus.gain.exponentialRampToValueAtTime(0.0001, now + 5.2);
+  voiceBus.connect(masterGain);
+  voiceBus.connect(reverb);
 
-  oscillator.type = 'sine';
-  oscillator.frequency.setValueAtTime(frequency, now);
+  const partials = [
+    { ratio: 1, level: 0.72 },
+    { ratio: 2.01, level: 0.24 },
+    { ratio: 3.96, level: 0.12 },
+    { ratio: 5.43, level: 0.065 },
+    { ratio: 6.8, level: 0.035 }
+  ];
 
-  voiceGain.gain.setValueAtTime(0.0001, now);
-  voiceGain.gain.exponentialRampToValueAtTime(0.38, now + 0.025);
-  voiceGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.95);
+  partials.forEach(({ ratio, level }, partialIndex) => {
+    const oscillator = audioContext.createOscillator();
+    const partialGain = audioContext.createGain();
 
-  delay.delayTime.value = 0.27;
-  feedback.gain.value = 0.34;
-  echoLevel.gain.value = 0.42;
+    oscillator.type = 'sine';
+    oscillator.frequency.setValueAtTime(fundamental * ratio, now);
+    // Un leve batimiento en los parciales superiores aporta vibración metálica.
+    if (partialIndex > 0) {
+      oscillator.frequency.linearRampToValueAtTime(
+        fundamental * ratio * 0.998,
+        now + 3.8
+      );
+    }
 
-  oscillator.connect(voiceGain);
-  voiceGain.connect(masterGain);
-  voiceGain.connect(delay);
-  delay.connect(echoLevel);
-  echoLevel.connect(masterGain);
-  delay.connect(feedback);
-  feedback.connect(delay);
+    partialGain.gain.value = level;
+    oscillator.connect(partialGain);
+    partialGain.connect(voiceBus);
+    oscillator.start(now);
+    oscillator.stop(now + 5.25);
+    oscillator.addEventListener('ended', () => {
+      oscillator.disconnect();
+      partialGain.disconnect();
+    }, { once: true });
+  });
 
-  oscillator.start(now);
-  oscillator.stop(now + 1);
-
-  oscillator.addEventListener('ended', () => {
-    oscillator.disconnect();
-    voiceGain.disconnect();
-    // Dejar que la cola de eco termine antes de liberar sus nodos.
-    window.setTimeout(() => {
-      delay.disconnect();
-      feedback.disconnect();
-      echoLevel.disconnect();
-    }, 2600);
-  }, { once: true });
+  voiceBus.addEventListener('ended', () => voiceBus.disconnect());
+  window.setTimeout(() => voiceBus.disconnect(), 5800);
 }
 
 function animate() {
@@ -194,6 +226,14 @@ function animate() {
     const sphere = spheres[i];
     sphere.position.x = 5 * Math.cos(timer + i);
     sphere.position.y = 5 * Math.sin(timer + i * 1.1);
+
+    // Destello cromático sutil y breve; vuelve suavemente al acabado original.
+    sphere.userData.flash *= 0.94;
+    sphere.material.color.lerpColors(
+      new THREE.Color(0xffffff),
+      sphere.userData.tint,
+      sphere.userData.flash * 0.72
+    );
   }
 
   effect.render(scene, camera);
