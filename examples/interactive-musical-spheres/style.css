@@ -92,21 +92,19 @@ body.audio-ready #info span {
 
 #hand-camera {
   position: fixed;
-  width: 1px;
-  height: 1px;
-  position: fixed;
-  z-index: 4;
+  z-index: 9999;
   right: 16px;
-  top: 16px;
-  width: 180px;
-  height: 135px;
-  opacity: 0.78;
-  object-fit: cover;
+  top: 64px;
+  display: block;
+  width: 320px;
+  height: 240px;
+  opacity: 1;
+  object-fit: contain;
   transform: scaleX(-1);
-  border: 1px solid rgba(255,255,255,0.42);
+  border: 2px solid #fff;
   border-radius: 10px;
   pointer-events: none;
-  background: rgba(0,0,0,0.5);
+  background: #202020;
 }
 
 #credit {
@@ -133,8 +131,9 @@ body.audio-ready #info span {
 
 @media (max-width: 600px) {
   #hand-camera {
-    width: 112px;
-    height: 84px;
+    width: 160px;
+    height: 120px;
+    top: 58px;
     top: 12px;
     right: 12px;
   }
