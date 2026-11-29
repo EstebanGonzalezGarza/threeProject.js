@@ -40,11 +40,102 @@ const handInteractionPoints = [];
 const interactionPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
 const handWorldPoint = new THREE.Vector3();
 let previousAnimationTime = 0;
+let backgroundIndex = 0;
+let backgroundTextures = [];
+let segmentationFrames = 0;
 
 document.addEventListener('pointermove', onPointerMove, { passive: true });
 document.addEventListener('pointerdown', onPointerDown);
 
 init();
+
+
+function createBackgrounds() {
+  const definitions = [
+    { name: 'Universo', kind: 'universe' },
+    { name: 'Galaxia', kind: 'galaxy' },
+    { name: 'Nebulosa', kind: 'nebula' },
+    { name: 'Ciudad nocturna', kind: 'city' }
+  ];
+  return definitions.map((definition) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 1024;
+    canvas.height = 512;
+    const ctx = canvas.getContext('2d');
+    const gradient = ctx.createLinearGradient(0, 0, 1024, 512);
+    if (definition.kind === 'city') {
+      gradient.addColorStop(0, '#07101d');
+      gradient.addColorStop(1, '#28123a');
+    } else if (definition.kind === 'nebula') {
+      gradient.addColorStop(0, '#08091f');
+      gradient.addColorStop(1, '#241044');
+    } else if (definition.kind === 'galaxy') {
+      gradient.addColorStop(0, '#020617');
+      gradient.addColorStop(1, '#17224b');
+    } else {
+      gradient.addColorStop(0, '#02030b');
+      gradient.addColorStop(1, '#091b35');
+    }
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    if (definition.kind === 'city') {
+      for (let x = 0; x < 1024; x += 42) {
+        const h = 65 + ((x * 17) % 190);
+        ctx.fillStyle = '#080d19';
+        ctx.fillRect(x, 512 - h, 34, h);
+        for (let wy = 512 - h + 12; wy < 500; wy += 18) {
+          for (let wx = x + 7; wx < x + 31; wx += 12) {
+            ctx.fillStyle = ((wx + wy) % 3) ? 'rgba(255,205,120,.72)' : 'rgba(100,190,255,.55)';
+            ctx.fillRect(wx, wy, 4, 7);
+          }
+        }
+      }
+      ctx.fillStyle = 'rgba(90,130,190,.18)';
+      ctx.fillRect(0, 470, 1024, 42);
+    } else {
+      for (let i = 0; i < 520; i++) {
+        const x = Math.random() * 1024;
+        const y = Math.random() * 512;
+        const r = Math.random() * 1.7 + 0.25;
+        ctx.beginPath();
+        ctx.fillStyle = 'rgba(235,245,255,' + (0.25 + Math.random() * 0.75) + ')';
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      if (definition.kind === 'galaxy' || definition.kind === 'nebula') {
+        for (let i = 0; i < 8; i++) {
+          const x = 220 + i * 78;
+          const y = 130 + Math.sin(i * 0.8) * 90;
+          const glow = ctx.createRadialGradient(x, y, 2, x, y, 150);
+          glow.addColorStop(0, definition.kind === 'galaxy' ? 'rgba(110,150,255,.24)' : 'rgba(210,85,190,.25)');
+          glow.addColorStop(1, 'rgba(20,20,80,0)');
+          ctx.fillStyle = glow;
+          ctx.fillRect(x - 150, y - 150, 300, 300);
+        }
+      }
+    }
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.needsUpdate = true;
+    texture.userData = { name: definition.name };
+    return texture;
+  });
+}
+
+function updateBackgroundLabel() {
+  const label = document.getElementById('background-label');
+  if (label && backgroundTextures.length) {
+    label.textContent = 'Fondo: ' + backgroundTextures[backgroundIndex].userData.name + ' · Espacio para cambiar';
+  }
+}
+
+function cycleBackground() {
+  if (!backgroundTextures.length) return;
+  backgroundIndex = (backgroundIndex + 1) % backgroundTextures.length;
+  scene.background = backgroundTextures[backgroundIndex];
+  updateBackgroundLabel();
+}
 
 function init() {
   camera = new THREE.PerspectiveCamera(
@@ -67,17 +158,16 @@ function init() {
   ];
 
   scene = new THREE.Scene();
-  // Fondo visible desde el primer fotograma, incluso si falla la textura externa.
-  scene.background = new THREE.Color(0x080b14);
+  // Fondos generados localmente: no dependen de descargas externas.
+  backgroundTextures = createBackgrounds();
+  scene.background = backgroundTextures[0];
+  updateBackgroundLabel();
 
   const textureCube = new THREE.CubeTextureLoader().load(
     textureUrls,
-    (texture) => {
-      scene.background = texture;
-      document.body.classList.add('environment-ready');
-    },
+    (texture) => { document.body.classList.add('environment-ready'); },
     undefined,
-    (error) => console.error('No se pudo cargar el entorno cúbico de Pisa:', error)
+    (error) => console.warn('No se pudo cargar el entorno cúbico de Pisa:', error)
   );
 
   const geometry = new THREE.SphereGeometry(0.1, 32, 16);
@@ -164,12 +254,16 @@ function onKeyDown(event) {
   if (Object.prototype.hasOwnProperty.call(keyMap, event.key)) {
     activateSphere(spheres[keyMap[event.key]]);
   }
+  if (event.code === 'Space' && !event.target.matches('input, textarea, button')) {
+    event.preventDefault();
+    cycleBackground();
+  }
 }
 
 function createCameraControls() {
   const controls = document.createElement('div');
   controls.id = 'interaction-controls';
-  controls.innerHTML = '<button id="camera-toggle" type="button">Activar cámara</button><span id="camera-status">Mouse y teclado 1–0 disponibles</span>';
+  controls.innerHTML = '<button id="camera-toggle" type="button">Activar cámara</button><span id="camera-status">Mouse y teclado 1–0 disponibles</span><label class="visual-control">Brillo <input id="person-brightness" type="range" min="0.5" max="2.2" step="0.05" value="1.08"></label><label class="visual-control">Transparencia <input id="person-opacity" type="range" min="0.15" max="1" step="0.05" value="1"></label><span id="background-label">Fondo: Universo · Espacio para cambiar</span>';
   document.body.appendChild(controls);
   handVideo = document.createElement('video');
   handVideo.id = 'hand-camera';
@@ -178,8 +272,9 @@ function createCameraControls() {
   handVideo.muted = true;
   handVideo.setAttribute('aria-label', 'Vista previa de la cámara');
   handVideo.setAttribute('webkit-playsinline', 'true');
-  // El video queda oculto: la imagen visible será una capa con transparencia real.
-  handVideo.style.display = 'none';
+  // Vista circular de respaldo: siempre permite ubicarse aunque la máscara falle.
+  handVideo.muted = true;
+  handVideo.style.display = 'block';
   document.body.appendChild(handVideo);
 
   personLayer = document.createElement('canvas');
@@ -192,6 +287,12 @@ function createCameraControls() {
   segmentationMaskCanvas = document.createElement('canvas');
   segmentationMaskContext = segmentationMaskCanvas.getContext('2d', { alpha: true });
   document.getElementById('camera-toggle').addEventListener('click', toggleHandCamera);
+  document.getElementById('person-brightness').addEventListener('input', (event) => {
+    document.documentElement.style.setProperty('--person-brightness', event.target.value);
+  });
+  document.getElementById('person-opacity').addEventListener('input', (event) => {
+    document.documentElement.style.setProperty('--person-opacity', event.target.value);
+  });
   document.addEventListener('keydown', onKeyDown);
 }
 
@@ -299,7 +400,7 @@ async function toggleHandCamera() {
 
       handTrackingActive = true;
       lastVideoTime = -1;
-      status.textContent = 'Cámara integrada · silueta y manos activas';
+      status.textContent = 'Cámara conectada · preparando silueta…';
       trackHands();
     } catch (detectorError) {
       console.error('La cámara funciona, pero no se pudo cargar el detector de manos:', detectorError);
@@ -354,12 +455,18 @@ function renderPersonLayer(timestamp) {
 
   try {
     imageSegmenter.segmentForVideo(handVideo, timestamp, (result) => {
-      const mask = result.confidenceMasks?.[0];
-      if (!mask) return;
+      const mask = result.confidenceMasks?.[0] || result.categoryMask;
+      if (!mask) {
+        document.getElementById('camera-status').textContent = 'Cámara visible en el círculo · MediaPipe no entregó máscara';
+        result.close?.();
+        return;
+      }
 
       const maskWidth = mask.width;
       const maskHeight = mask.height;
-      const values = mask.getAsFloat32Array();
+      const floatValues = mask.getAsFloat32Array?.();
+      const byteValues = mask.getAsUint8Array?.();
+      const values = floatValues || byteValues;
       if (!maskWidth || !maskHeight || !values?.length) {
         console.warn('La máscara de persona llegó vacía o sin dimensiones.', mask);
         return;
@@ -372,7 +479,8 @@ function renderPersonLayer(timestamp) {
       const imageData = segmentationMaskContext.createImageData(maskWidth, maskHeight);
       for (let i = 0; i < values.length; i++) {
         // Umbral suave para conservar bordes de pelo y ropa sin mostrar el fondo.
-        const confidence = Math.max(0, Math.min(1, (values[i] - 0.12) / 0.58));
+        const rawValue = floatValues ? values[i] : (values[i] > 0 ? 1 : 0);
+        const confidence = Math.max(0, Math.min(1, (rawValue - 0.08) / 0.48));
         const alpha = confidence * confidence * (3 - 2 * confidence);
         const offset = i * 4;
         imageData.data[offset] = 255;
@@ -398,6 +506,11 @@ function renderPersonLayer(timestamp) {
       ctx.restore();
       ctx.filter = 'none';
       ctx.globalCompositeOperation = 'source-over';
+      segmentationFrames++;
+      if (segmentationFrames % 30 === 1) {
+        document.getElementById('camera-status').textContent = 'Silueta activa · manos detectadas: ' + (handLandmarker ? 'buscando' : 'no disponible');
+      }
+      mask.close?.();
       result.close?.();
     });
   } catch (error) {
