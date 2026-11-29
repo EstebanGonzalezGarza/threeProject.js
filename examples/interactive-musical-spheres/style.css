@@ -121,3 +121,26 @@ body.audio-ready #info span {
 }
 
 
+
+/* Control discreto para mezclar la silueta con el espacio 3D. */
+#person-opacity-control {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 154px;
+  margin-top: 8px;
+  padding: 6px 9px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 14px;
+  background: rgba(8, 12, 20, 0.28);
+  color: rgba(255, 255, 255, 0.78);
+  font: 10px/1 Arial, Helvetica, sans-serif;
+  backdrop-filter: blur(8px);
+}
+#person-opacity-control span { white-space: nowrap; }
+#person-opacity {
+  width: 76px;
+  min-width: 0;
+  accent-color: rgba(210, 220, 240, 0.85);
+  cursor: pointer;
+}
