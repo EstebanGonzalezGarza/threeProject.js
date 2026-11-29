@@ -403,7 +403,7 @@ function updatePersonLayerPlane() {
   camera.getWorldDirection(personLayerDirection);
   personLayerPlane.position.copy(camera.position).addScaledVector(personLayerDirection, distance);
   personLayerPlane.quaternion.copy(camera.quaternion);
-  personLayerPlane.scale.set(width * 0.62, height * 0.62, 1);
+  personLayerPlane.scale.set(width * 0.95, height * 0.95, 1);
 }
 
 function drawCover(context, source, sourceWidth, sourceHeight, targetWidth, targetHeight) {
