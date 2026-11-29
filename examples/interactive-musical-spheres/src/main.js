@@ -198,8 +198,8 @@ function createCameraControls() {
   personLayerTexture = new THREE.CanvasTexture(personLayer);
   personLayerTexture.colorSpace = THREE.SRGBColorSpace;
   const personLayerMaterial = new THREE.MeshBasicMaterial({
-    map: personLayerTexture, transparent: true, depthTest: true,
-    depthWrite: false, side: THREE.DoubleSide
+    map: personLayerTexture, transparent: true, opacity: 0.42,
+    depthTest: true, depthWrite: false, side: THREE.DoubleSide
   });
   personLayerPlane = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), personLayerMaterial);
   personLayerPlane.frustumCulled = false;
@@ -215,6 +215,15 @@ function createCameraControls() {
 async function toggleHandCamera() {
   const button = document.getElementById('camera-toggle');
   const status = document.getElementById('camera-status');
+
+  // Crear y habilitar Web Audio directamente desde el clic del usuario.
+  // Así Chrome no bloquea los sonidos que luego disparan las manos.
+  if (!audioContext) initAudio();
+  if (audioContext && audioContext.state === 'suspended') {
+    try { await audioContext.resume(); } catch (audioError) {
+      console.warn('El navegador todavía no habilitó el audio:', audioError);
+    }
+  }
 
   // Si hay un stream, el botón siempre permite apagarlo, aunque el detector haya fallado.
   if (cameraStream) {
@@ -360,11 +369,13 @@ function resizePersonLayer() {
 
 function updatePersonLayerPlane() {
   if (!personLayerPlane || !camera) return;
-  const distance = 5;
+  // Más lejos, más pequeña y semitransparente: se integra con la escena
+  // y reduce la separación estereoscópica que podía hacerla verse duplicada.
+  const distance = 7;
   const height = 2 * distance * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
   const width = height * camera.aspect;
-  personLayerPlane.scale.set(width, height, 1);
-  personLayerPlane.position.set(camera.position.x, camera.position.y, camera.position.z - distance);
+  personLayerPlane.scale.set(width * 0.62, height * 0.62, 1);
+  personLayerPlane.position.set(camera.position.x, camera.position.y - height * 0.025, camera.position.z - distance);
 }
 
 function drawCover(context, source, sourceWidth, sourceHeight, targetWidth, targetHeight) {
@@ -382,8 +393,8 @@ function drawCover(context, source, sourceWidth, sourceHeight, targetWidth, targ
 
 function renderPersonLayer(timestamp) {
   if (!imageSegmenter || !personLayerContext || handVideo.readyState < 2) return;
-  // Limitar segmentación a 15 fps para evitar competir con el audio.
-  if (timestamp - lastSegmentationTime < 66) return;
+  // Limitar segmentación a 8 fps para no saturar el procesamiento de audio y manos.
+  if (timestamp - lastSegmentationTime < 125) return;
   lastSegmentationTime = timestamp;
 
   try {
