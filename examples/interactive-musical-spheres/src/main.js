@@ -188,14 +188,19 @@ async function toggleHandCamera() {
       const files = await vision.FilesetResolver.forVisionTasks(
         'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm'
       );
-      handLandmarker = await vision.HandLandmarker.createFromOptions(files, {
-        baseOptions: {
-          modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',
-          delegate: 'GPU'
-        },
+      const handModel = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+      const options = {
+        baseOptions: { modelAssetPath: handModel, delegate: 'GPU' },
         runningMode: 'VIDEO',
         numHands: 2
-      });
+      };
+      try {
+        handLandmarker = await vision.HandLandmarker.createFromOptions(files, options);
+      } catch (gpuError) {
+        console.warn('GPU no disponible para el seguimiento de manos; se usará CPU.', gpuError);
+        options.baseOptions.delegate = 'CPU';
+        handLandmarker = await vision.HandLandmarker.createFromOptions(files, options);
+      }
     }
 
     cameraStream = await navigator.mediaDevices.getUserMedia({
