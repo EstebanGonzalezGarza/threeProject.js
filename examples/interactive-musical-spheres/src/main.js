@@ -44,7 +44,7 @@ function init() {
     0.01,
     100
   );
-  camera.position.z = 3;
+  camera.position.z = 10.5;
 
   const path = '../textures/cube/pisa/';
   const format = '.png';
@@ -88,9 +88,9 @@ function init() {
     );
     mesh.userData.flash = 0;
 
-    mesh.position.x = Math.random() * 2.4 - 1.2;
-    mesh.position.y = Math.random() * 2.4 - 1.2;
-    mesh.position.z = Math.random() * 2.4 - 1.2;
+    mesh.position.x = Math.random() * 10 - 5;
+    mesh.position.y = Math.random() * 8 - 4;
+    mesh.position.z = Math.random() * 8 - 4;
 
     const scale = Math.random() * 3 + 1;
     mesh.scale.setScalar(scale);
@@ -179,6 +179,7 @@ async function toggleHandCamera() {
     handTrackingActive = false;
     cameraStream.getTracks().forEach(track => track.stop());
     cameraStream = null;
+    document.body.classList.remove('camera-active');
     handVideo.pause();
     handVideo.srcObject = null;
     fingertipContacts.clear();
@@ -223,6 +224,7 @@ async function toggleHandCamera() {
       videoTrack.onmute = () => { status.textContent = 'La cámara está activa pero Windows no entrega video.'; };
       videoTrack.onunmute = () => { status.textContent = 'Señal de cámara recibida · cargando detector…'; };
     }
+    document.body.classList.add('camera-active');
     button.textContent = 'Apagar cámara';
     status.textContent = 'Video recibido (' + handVideo.videoWidth + ' × ' + handVideo.videoHeight + ') · cargando detector…';
 
@@ -261,6 +263,7 @@ async function toggleHandCamera() {
     console.error('No se pudo iniciar la cámara:', error);
     cameraStream?.getTracks().forEach(track => track.stop());
     cameraStream = null;
+    document.body.classList.remove('camera-active');
     handVideo.srcObject = null;
     handVideo.onloadedmetadata = null;
     const detail = error?.name === 'NotAllowedError'
@@ -458,8 +461,14 @@ function animate() {
 
   for (let i = 0; i < spheres.length; i++) {
     const sphere = spheres[i];
-    sphere.position.x = 1.35 * Math.cos(timer + i * 0.17);
-    sphere.position.y = 1.35 * Math.sin(timer + i * 0.19);
+    // Órbitas tridimensionales amplias: las esferas ocupan profundidad y todo el campo visual.
+    const phase = i * 0.31;
+    const radiusX = 3.8 + (i % 5) * 0.32;
+    const radiusY = 2.4 + (i % 7) * 0.25;
+    const radiusZ = 2.0 + (i % 6) * 0.38;
+    sphere.position.x = radiusX * Math.cos(timer * 0.55 + phase);
+    sphere.position.y = radiusY * Math.sin(timer * 0.48 + i * 0.27);
+    sphere.position.z = radiusZ * Math.sin(timer * 0.36 + i * 0.19);
 
     // Destello cromático sutil y breve; vuelve suavemente al acabado original.
     sphere.userData.flash *= 0.94;
