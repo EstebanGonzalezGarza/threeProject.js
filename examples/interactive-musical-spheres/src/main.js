@@ -45,6 +45,8 @@ const handWorldPoint = new THREE.Vector3();
 const interactionRaycaster = new THREE.Raycaster();
 const interactionDepthPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
 let previousAnimationTime = 0;
+let controlsHideTimer = null;
+const personLayerDirection = new THREE.Vector3();
 
 document.addEventListener('pointermove', onPointerMove, { passive: true });
 document.addEventListener('pointerdown', onPointerDown);
@@ -174,7 +176,7 @@ function onKeyDown(event) {
 function createCameraControls() {
   const controls = document.createElement('div');
   controls.id = 'interaction-controls';
-  controls.innerHTML = '<button id="camera-toggle" type="button">Activar cámara</button><label id="person-opacity-control" for="person-opacity"><span>Transparencia</span><input id="person-opacity" type="range" min="40" max="90" value="72" step="1" aria-label="Transparencia de la silueta"></label><span id="camera-status" aria-live="polite" hidden></span>';
+  controls.innerHTML = '<button id="camera-toggle" type="button">Activar cámara</button><label id="person-opacity-control" for="person-opacity"><span>Transparencia</span><input id="person-opacity" type="range" min="45" max="90" value="78" step="1" aria-label="Transparencia de la silueta"></label><span id="camera-status" aria-live="polite" hidden></span>';
   document.body.appendChild(controls);
   handVideo = document.createElement('video');
   handVideo.id = 'hand-camera';
@@ -198,7 +200,7 @@ function createCameraControls() {
   personLayerTexture = new THREE.CanvasTexture(personLayer);
   personLayerTexture.colorSpace = THREE.SRGBColorSpace;
   const personLayerMaterial = new THREE.MeshBasicMaterial({
-    map: personLayerTexture, transparent: true, opacity: 0.28,
+    map: personLayerTexture, transparent: true, opacity: 0.22,
     depthTest: true, depthWrite: false, side: THREE.DoubleSide
   });
   personLayerPlane = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), personLayerMaterial);
@@ -209,6 +211,8 @@ function createCameraControls() {
   segmentationMaskCanvas = document.createElement('canvas');
   segmentationMaskContext = segmentationMaskCanvas.getContext('2d', { alpha: true });
   document.getElementById('camera-toggle').addEventListener('click', toggleHandCamera);
+  document.addEventListener('pointermove', revealInteractionControls, { passive: true });
+  document.addEventListener('pointerdown', revealInteractionControls, { passive: true });
   const opacityControl = document.getElementById('person-opacity');
   opacityControl.addEventListener('input', () => {
     if (personLayerPlane) personLayerPlane.material.opacity = 1 - Number(opacityControl.value) / 100;
@@ -362,10 +366,25 @@ async function toggleHandCamera() {
   }
 }
 
+function revealInteractionControls() {
+  const controls = document.getElementById('interaction-controls');
+  if (!controls) return;
+  controls.classList.add('controls-visible');
+  window.clearTimeout(controlsHideTimer);
+  const hideWhenIdle = () => {
+    if (controls.matches(':hover')) {
+      controlsHideTimer = window.setTimeout(hideWhenIdle, 450);
+      return;
+    }
+    controls.classList.remove('controls-visible');
+  };
+  controlsHideTimer = window.setTimeout(hideWhenIdle, 2600);
+}
+
 function resizePersonLayer() {
   if (!personLayer || !personLayerContext) return;
-  // Menos resolución interna suaviza el recorte y reduce carga de GPU.
-  const pixelRatio = Math.min(window.devicePixelRatio || 1, 0.75);
+  // Textura de menor resolución: reduce el aspecto de recorte digital demasiado nítido.
+  const pixelRatio = Math.min(window.devicePixelRatio || 1, 0.5);
   personLayer.width = Math.max(1, Math.round(window.innerWidth * pixelRatio));
   personLayer.height = Math.max(1, Math.round(window.innerHeight * pixelRatio));
   personLayerContext.setTransform(1, 0, 0, 1, 0, 0);
@@ -376,13 +395,15 @@ function updatePersonLayerPlane() {
   if (!personLayerPlane || !camera) return;
   // Más lejos, más pequeña y semitransparente: se integra con la escena
   // y reduce la separación estereoscópica que podía hacerla verse duplicada.
-  // Situar la silueta detrás de las esferas (cuyo z inicial va de -5 a 5).
-  // El plano queda a z=-12 y ocupa menos área para no dominar la composición.
+  // Billboard alineado con la cámara y colocado a 15 unidades sobre su eje de visión.
+  // Las esferas visibles están en el volumen cercano; la silueta queda en el fondo.
   const distance = 15;
   const height = 2 * distance * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
   const width = height * camera.aspect;
+  camera.getWorldDirection(personLayerDirection);
+  personLayerPlane.position.copy(camera.position).addScaledVector(personLayerDirection, distance);
+  personLayerPlane.quaternion.copy(camera.quaternion);
   personLayerPlane.scale.set(width * 0.46, height * 0.46, 1);
-  personLayerPlane.position.set(camera.position.x, camera.position.y - height * 0.025, camera.position.z - distance);
 }
 
 function drawCover(context, source, sourceWidth, sourceHeight, targetWidth, targetHeight) {
@@ -449,14 +470,22 @@ function renderPersonLayer(timestamp) {
       const height = personLayer.height;
       ctx.clearRect(0, 0, width, height);
 
-      // Video y máscara usan exactamente el mismo recorte y espejo.
+      // Reducir el sujeto dentro de la textura (no solo alejar el plano 3D).
+      // Video y máscara comparten exactamente el mismo rectángulo para no desalinearse.
+      const subjectScale = 0.62;
+      const subjectWidth = width * subjectScale;
+      const subjectHeight = height * subjectScale;
+      const insetX = (width - subjectWidth) / 2;
+      const insetY = (height - subjectHeight) / 2;
+
       ctx.save();
-      ctx.translate(width, 0);
+      ctx.translate(width - insetX, insetY);
       ctx.scale(-1, 1);
-      drawCover(ctx, handVideo, handVideo.videoWidth, handVideo.videoHeight, width, height);
+      ctx.filter = 'blur(1.1px)';
+      drawCover(ctx, handVideo, handVideo.videoWidth, handVideo.videoHeight, subjectWidth, subjectHeight);
       ctx.globalCompositeOperation = 'destination-in';
-      ctx.filter = 'blur(3.2px)';
-      drawCover(ctx, segmentationMaskCanvas, maskWidth, maskHeight, width, height);
+      ctx.filter = 'blur(2.4px)';
+      drawCover(ctx, segmentationMaskCanvas, maskWidth, maskHeight, subjectWidth, subjectHeight);
       ctx.restore();
       ctx.filter = 'none';
       ctx.globalCompositeOperation = 'source-over';
