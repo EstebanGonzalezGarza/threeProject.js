@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#080817">
+  <title>Musical Spheres — Three.js</title>
+  <link rel="stylesheet" href="./style.css">
+  <script type="importmap">
+    {"imports":{"three":"../../build/three.module.js"}}
+  </script>
+</head>
+<body>
+  <video id="camera" autoplay playsinline muted></video>
+  <div id="stage"></div>
+  <header class="hud">
+    <div><span class="eyebrow">INTERACTIVE AUDIOVISUAL ENVIRONMENT</span><h1>Musical <i>Spheres</i></h1></div>
+    <div id="status" role="status">Experiencia en espera</div>
+  </header>
+  <section class="intro" id="intro">
+    <p>Un universo de esferas iridiscentes que responde al movimiento, al tacto y al sonido.</p>
+    <button id="start">Activar experiencia</button>
+    <small>La cámara y el micrófono son opcionales. El procesamiento se realiza en este navegador.</small>
+  </section>
+  <footer><span>Arrastrá para explorar</span><span>Click: crear esfera</span><span>Micrófono: soplar para impulsar</span></footer>
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
