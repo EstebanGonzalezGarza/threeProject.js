@@ -403,7 +403,7 @@ function updatePersonLayerPlane() {
   camera.getWorldDirection(personLayerDirection);
   personLayerPlane.position.copy(camera.position).addScaledVector(personLayerDirection, distance);
   personLayerPlane.quaternion.copy(camera.quaternion);
-  personLayerPlane.scale.set(width * 0.95, height * 0.95, 1);
+  personLayerPlane.scale.set(width, height, 1);
 }
 
 function drawCover(context, source, sourceWidth, sourceHeight, targetWidth, targetHeight) {
@@ -481,11 +481,51 @@ function renderPersonLayer(timestamp) {
       ctx.save();
       ctx.translate(width - insetX, insetY);
       ctx.scale(-1, 1);
+      // Calcular UN solo recorte normalizado desde el video y reutilizarlo
+      // para la máscara. Nunca recortar video y máscara por separado:
+      // si sus proporciones difieren, la silueta queda desplazada y aparece un borde rectangular.
+      const videoAspect = handVideo.videoWidth / handVideo.videoHeight;
+      const targetAspect = subjectWidth / subjectHeight;
+      let cropX = 0;
+      let cropY = 0;
+      let cropWidth = 1;
+      let cropHeight = 1;
+
+      if (videoAspect > targetAspect) {
+        cropWidth = targetAspect / videoAspect;
+      } else {
+        cropHeight = videoAspect / targetAspect;
+      }
+
+      // Zoom moderado de la persona, manteniendo el plano transparente a pantalla completa.
+      const subjectZoom = 1.12;
+      cropWidth /= subjectZoom;
+      cropHeight /= subjectZoom;
+      cropX = (1 - cropWidth) / 2;
+      cropY = (1 - cropHeight) / 2;
+
+      ctx.save();
+      ctx.translate(width, 0);
+      ctx.scale(-1, 1);
       ctx.filter = 'blur(1.1px)';
-      drawCover(ctx, handVideo, handVideo.videoWidth, handVideo.videoHeight, subjectWidth, subjectHeight);
+      ctx.drawImage(
+        handVideo,
+        cropX * handVideo.videoWidth,
+        cropY * handVideo.videoHeight,
+        cropWidth * handVideo.videoWidth,
+        cropHeight * handVideo.videoHeight,
+        0, 0, subjectWidth, subjectHeight
+      );
       ctx.globalCompositeOperation = 'destination-in';
-      ctx.filter = 'blur(1.8px)';
-      drawCover(ctx, segmentationMaskCanvas, maskWidth, maskHeight, subjectWidth, subjectHeight);
+      ctx.filter = 'blur(1.2px)';
+      ctx.drawImage(
+        segmentationMaskCanvas,
+        cropX * maskWidth,
+        cropY * maskHeight,
+        cropWidth * maskWidth,
+        cropHeight * maskHeight,
+        0, 0, subjectWidth, subjectHeight
+      );
       ctx.restore();
       ctx.filter = 'none';
       ctx.globalCompositeOperation = 'source-over';
