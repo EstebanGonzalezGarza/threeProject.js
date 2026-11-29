@@ -269,6 +269,10 @@ async function toggleHandCamera() {
       videoTrack.onunmute = () => { status.textContent = 'Señal de cámara recibida · cargando detector…'; };
     }
     document.body.classList.add('camera-active');
+    // Reanudar el contexto de audio si el navegador lo suspendió al activar la cámara.
+    if (audioContext && audioContext.state === 'suspended') {
+      try { await audioContext.resume(); } catch (audioError) { console.warn('No se pudo reanudar el audio:', audioError); }
+    }
     button.textContent = 'Apagar cámara';
     status.textContent = 'Video recibido (' + handVideo.videoWidth + ' × ' + handVideo.videoHeight + ') · cargando detector…';
 
