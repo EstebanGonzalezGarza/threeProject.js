@@ -36,6 +36,10 @@ let segmentationMaskContext = null;
 let handTrackingActive = false;
 let lastVideoTime = -1;
 const fingertipContacts = new Map();
+const handInteractionPoints = [];
+const interactionPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
+const handWorldPoint = new THREE.Vector3();
+let previousAnimationTime = 0;
 
 document.addEventListener('pointermove', onPointerMove, { passive: true });
 document.addEventListener('pointerdown', onPointerDown);
@@ -92,6 +96,10 @@ function init() {
       0.68
     );
     mesh.userData.flash = 0;
+    mesh.userData.offsetX = 0;
+    mesh.userData.offsetY = 0;
+    mesh.userData.velocityX = 0;
+    mesh.userData.velocityY = 0;
 
     mesh.position.x = Math.random() * 10 - 5;
     mesh.position.y = Math.random() * 10 - 5;
@@ -194,6 +202,7 @@ async function toggleHandCamera() {
   // Si hay un stream, el botón siempre permite apagarlo, aunque el detector haya fallado.
   if (cameraStream) {
     handTrackingActive = false;
+    handInteractionPoints.length = 0;
     cameraStream.getTracks().forEach(track => track.stop());
     cameraStream = null;
     document.body.classList.remove('camera-active');
@@ -345,12 +354,16 @@ function renderPersonLayer(timestamp) {
 
   try {
     imageSegmenter.segmentForVideo(handVideo, timestamp, (result) => {
-      const mask = result.confidenceMasks?.[1] || result.confidenceMasks?.[0];
+      const mask = result.confidenceMasks?.[0];
       if (!mask) return;
 
       const maskWidth = mask.width;
       const maskHeight = mask.height;
       const values = mask.getAsFloat32Array();
+      if (!maskWidth || !maskHeight || !values?.length) {
+        console.warn('La máscara de persona llegó vacía o sin dimensiones.', mask);
+        return;
+      }
       if (!segmentationMaskCanvas || segmentationMaskCanvas.width !== maskWidth || segmentationMaskCanvas.height !== maskHeight) {
         segmentationMaskCanvas.width = maskWidth;
         segmentationMaskCanvas.height = maskHeight;
@@ -359,7 +372,7 @@ function renderPersonLayer(timestamp) {
       const imageData = segmentationMaskContext.createImageData(maskWidth, maskHeight);
       for (let i = 0; i < values.length; i++) {
         // Umbral suave para conservar bordes de pelo y ropa sin mostrar el fondo.
-        const confidence = Math.max(0, Math.min(1, (values[i] - 0.28) / 0.48));
+        const confidence = Math.max(0, Math.min(1, (values[i] - 0.12) / 0.58));
         const alpha = confidence * confidence * (3 - 2 * confidence);
         const offset = i * 4;
         imageData.data[offset] = 255;
@@ -385,6 +398,7 @@ function renderPersonLayer(timestamp) {
       ctx.restore();
       ctx.filter = 'none';
       ctx.globalCompositeOperation = 'source-over';
+      result.close?.();
     });
   } catch (error) {
     console.warn('No se pudo actualizar la silueta de cámara:', error);
@@ -404,6 +418,7 @@ function trackHands() {
     renderPersonLayer(frameTimestamp);
     const tips = [4, 8, 12, 16, 20];
     const activeContacts = new Set();
+    handInteractionPoints.length = 0;
 
     (result.landmarks || []).forEach((landmarks, handIndex) => {
       tips.forEach((landmarkIndex) => {
@@ -412,6 +427,9 @@ function trackHands() {
         const tip = landmarks[landmarkIndex];
         pointer.set(1 - tip.x * 2, 1 - tip.y * 2);
         raycaster.setFromCamera(pointer, camera);
+        if (raycaster.ray.intersectPlane(interactionPlane, handWorldPoint)) {
+          handInteractionPoints.push(handWorldPoint.clone());
+        }
         const hits = raycaster.intersectObjects(spheres, false);
         const sphere = hits.length ? hits[0].object : null;
         const previous = fingertipContacts.get(contactId);
@@ -436,12 +454,12 @@ function initAudio() {
   audioContext = new AudioContextClass();
 
   masterGain = audioContext.createGain();
-  masterGain.gain.value = 0.66;
+  masterGain.gain.value = 0.52;
   masterGain.connect(audioContext.destination);
 
   // Reverberación larga y cálida, generada en el navegador.
   reverb = audioContext.createConvolver();
-  const reverbLength = Math.floor(audioContext.sampleRate * 9);
+  const reverbLength = Math.floor(audioContext.sampleRate * 12);
   const impulse = audioContext.createBuffer(2, reverbLength, audioContext.sampleRate);
   for (let channel = 0; channel < impulse.numberOfChannels; channel++) {
     const data = impulse.getChannelData(channel);
@@ -452,17 +470,17 @@ function initAudio() {
   }
   reverb.buffer = impulse;
   reverbGain = audioContext.createGain();
-  reverbGain.gain.value = 0.68;
+  reverbGain.gain.value = 0.76;
   reverb.connect(reverbGain);
   reverbGain.connect(audioContext.destination);
 
   // Eco con repeticiones suaves y decrecientes.
   echoDelay = audioContext.createDelay(1.5);
-  echoDelay.delayTime.value = 0.48;
+  echoDelay.delayTime.value = 0.66;
   echoFeedback = audioContext.createGain();
-  echoFeedback.gain.value = 0.34;
+  echoFeedback.gain.value = 0.42;
   echoWet = audioContext.createGain();
-  echoWet.gain.value = 0.58;
+  echoWet.gain.value = 0.38;
   echoDelay.connect(echoFeedback);
   echoFeedback.connect(echoDelay);
   echoDelay.connect(echoWet);
@@ -472,100 +490,54 @@ function initAudio() {
 function playBowlTone(sphere) {
   if (!audioContext) return;
 
-  const scale = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21];
+  // Una única familia tímbrica: cuenco metálico, con parciales inarmónicos.
+  const scale = [0, 2, 3, 5, 7, 10, 12, 14, 15, 17];
   const index = sphere.userData.sphereIndex ?? 0;
   const semitones = scale[index % scale.length] + (Math.floor(index / scale.length) % 2) * 12;
   const fundamental = 110 * Math.pow(2, semitones / 12);
   const now = audioContext.currentTime;
-  const instrument = index % 3;
 
   const voiceBus = audioContext.createGain();
   voiceBus.gain.setValueAtTime(0.0001, now);
-  voiceBus.gain.exponentialRampToValueAtTime(instrument === 0 ? 0.19 : 0.14, now + 0.025);
-  voiceBus.gain.exponentialRampToValueAtTime(0.0001, now + (instrument === 0 ? 8.5 : 5.8));
+  voiceBus.gain.exponentialRampToValueAtTime(0.16, now + 0.075);
+  voiceBus.gain.exponentialRampToValueAtTime(0.0001, now + 10.2);
   voiceBus.connect(masterGain);
   voiceBus.connect(reverb);
   voiceBus.connect(echoDelay);
 
-  if (instrument === 0) {
-    // Cuenco tibetano: parciales metálicos y batimientos lentos.
-    const partials = [
-      { ratio: 1, level: 0.72 },
-      { ratio: 2.01, level: 0.25 },
-      { ratio: 3.96, level: 0.13 },
-      { ratio: 5.43, level: 0.07 },
-      { ratio: 6.8, level: 0.04 }
-    ];
-    partials.forEach(({ ratio, level }, partialIndex) => {
-      const oscillator = audioContext.createOscillator();
-      const gain = audioContext.createGain();
-      oscillator.type = 'sine';
-      oscillator.frequency.setValueAtTime(fundamental * ratio, now);
-      if (partialIndex > 0) {
-        oscillator.frequency.linearRampToValueAtTime(fundamental * ratio * 0.997, now + 5);
-      }
-      gain.gain.value = level;
-      oscillator.connect(gain);
-      gain.connect(voiceBus);
-      oscillator.start(now);
-      oscillator.stop(now + 8.6);
-      oscillator.addEventListener('ended', () => {
-        oscillator.disconnect();
-        gain.disconnect();
-      }, { once: true });
-    });
-  } else if (instrument === 1) {
-    // Sitar: ataque pulsado, cuerda brillante y leve zumbido armónico.
-    [1, 2.02, 3.01, 4.08, 5.4].forEach((ratio, partialIndex) => {
-      const oscillator = audioContext.createOscillator();
-      const partialGain = audioContext.createGain();
-      const filter = audioContext.createBiquadFilter();
-      oscillator.type = partialIndex < 2 ? 'sawtooth' : 'triangle';
-      oscillator.frequency.setValueAtTime(fundamental * ratio, now);
-      oscillator.detune.setValueAtTime(partialIndex * 2.5, now);
-      filter.type = 'lowpass';
-      filter.frequency.setValueAtTime(3600 - partialIndex * 420, now);
-      filter.Q.value = 1.4;
-      partialGain.gain.setValueAtTime(0.0001, now);
-      partialGain.gain.exponentialRampToValueAtTime(0.18 / (partialIndex + 1), now + 0.012);
-      partialGain.gain.exponentialRampToValueAtTime(0.0001, now + 2.4 + partialIndex * 0.12);
-      oscillator.connect(filter);
-      filter.connect(partialGain);
-      partialGain.connect(voiceBus);
-      oscillator.start(now);
-      oscillator.stop(now + 2.7 + partialIndex * 0.12);
-      oscillator.addEventListener('ended', () => {
-        oscillator.disconnect();
-        filter.disconnect();
-        partialGain.disconnect();
-      }, { once: true });
-    });
-  } else {
-    // Tanpura: pulsos graves y quintas abiertas, con una cola meditativa.
-    [1, 1.5, 2, 3].forEach((ratio, partialIndex) => {
-      const oscillator = audioContext.createOscillator();
-      const gain = audioContext.createGain();
-      oscillator.type = partialIndex === 0 ? 'triangle' : 'sine';
-      oscillator.frequency.setValueAtTime(fundamental * ratio, now);
-      gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.exponentialRampToValueAtTime(0.12 / (partialIndex + 1), now + 0.04);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + 4.2);
-      oscillator.connect(gain);
-      gain.connect(voiceBus);
-      oscillator.start(now);
-      oscillator.stop(now + 4.3);
-      oscillator.addEventListener('ended', () => {
-        oscillator.disconnect();
-        gain.disconnect();
-      }, { once: true });
-    });
-  }
+  const partials = [
+    { ratio: 1, level: 0.72, detune: 0 },
+    { ratio: 2.71, level: 0.22, detune: -2.5 },
+    { ratio: 5.16, level: 0.105, detune: 1.8 },
+    { ratio: 8.4, level: 0.045, detune: -1.2 }
+  ];
 
-  window.setTimeout(() => voiceBus.disconnect(), 11000);
+  partials.forEach((partial, partialIndex) => {
+    const oscillator = audioContext.createOscillator();
+    const partialGain = audioContext.createGain();
+    oscillator.type = 'sine';
+    oscillator.frequency.setValueAtTime(fundamental * partial.ratio, now);
+    oscillator.detune.setValueAtTime(partial.detune, now);
+    oscillator.detune.linearRampToValueAtTime(partial.detune + (partialIndex % 2 ? 1.2 : -0.8), now + 8.5);
+    partialGain.gain.value = partial.level;
+    oscillator.connect(partialGain);
+    partialGain.connect(voiceBus);
+    oscillator.start(now);
+    oscillator.stop(now + 10.3);
+    oscillator.addEventListener('ended', () => {
+      oscillator.disconnect();
+      partialGain.disconnect();
+    }, { once: true });
+  });
+
+  window.setTimeout(() => voiceBus.disconnect(), 13500);
 }
 
 function animate() {
-  const timer = 0.0001 * performance.now();
+  const now = performance.now();
+  const timer = 0.0001 * now;
+  const delta = Math.min((now - (previousAnimationTime || now)) / 1000, 0.033);
+  previousAnimationTime = now;
 
   camera.position.x += (mouseX - camera.position.x) * 0.05;
   camera.position.y += (-mouseY - camera.position.y) * 0.05;
@@ -573,10 +545,44 @@ function animate() {
 
   for (let i = 0; i < spheres.length; i++) {
     const sphere = spheres[i];
-    sphere.position.x = 5 * Math.cos(timer + i);
-    sphere.position.y = 5 * Math.sin(timer + i * 1.1);
+    // Órbita original conservada; la interacción se suma como desplazamiento elástico.
+    const orbitX = 5 * Math.cos(timer + i);
+    const orbitY = 5 * Math.sin(timer + i * 1.1);
 
-    // Destello cromático sutil y breve; vuelve suavemente al acabado original.
+    let forceX = 0;
+    let forceY = 0;
+    let strongestInfluence = 0;
+
+    for (const handPoint of handInteractionPoints) {
+      const dx = sphere.position.x - handPoint.x;
+      const dy = sphere.position.y - handPoint.y;
+      const distance = Math.sqrt(dx * dx + dy * dy);
+      const radius = 3.0;
+      if (distance > 0.001 && distance < radius) {
+        const depthWeight = 0.48 + 0.52 * Math.exp(-Math.abs(sphere.position.z) * 0.16);
+        const influence = (1 - distance / radius) * depthWeight;
+        if (influence > strongestInfluence) {
+          strongestInfluence = influence;
+          forceX = (dx / distance) * influence * 22;
+          forceY = (dy / distance) * influence * 22;
+        }
+      }
+    }
+
+    // Resorte y amortiguación: las esferas se apartan de los dedos y recuperan su órbita.
+    sphere.userData.velocityX += (forceX - sphere.userData.offsetX * 7.5) * delta;
+    sphere.userData.velocityY += (forceY - sphere.userData.offsetY * 7.5) * delta;
+    const damping = Math.pow(0.84, delta * 60);
+    sphere.userData.velocityX *= damping;
+    sphere.userData.velocityY *= damping;
+    sphere.userData.offsetX += sphere.userData.velocityX * delta;
+    sphere.userData.offsetY += sphere.userData.velocityY * delta;
+    sphere.userData.offsetX = THREE.MathUtils.clamp(sphere.userData.offsetX, -2.8, 2.8);
+    sphere.userData.offsetY = THREE.MathUtils.clamp(sphere.userData.offsetY, -2.8, 2.8);
+
+    sphere.position.x = orbitX + sphere.userData.offsetX;
+    sphere.position.y = orbitY + sphere.userData.offsetY;
+
     sphere.userData.flash *= 0.94;
     sphere.material.color.lerpColors(
       baseSphereColor,
