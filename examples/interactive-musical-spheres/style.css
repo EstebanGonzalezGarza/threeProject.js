@@ -59,15 +59,21 @@ body.audio-ready #info span {
 
 #interaction-controls {
   position: fixed;
-  z-index: 5;
-  top: 16px;
-  left: 16px;
+  z-index: 6;
+  top: 14px;
+  left: 14px;
   display: flex;
   align-items: center;
-  gap: 12px;
-  max-width: calc(100vw - 32px);
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  max-width: calc(100vw - 28px);
+  padding: 10px 12px;
+  border: 1px solid rgba(180,220,255,.22);
+  border-radius: 14px;
+  background: rgba(5,10,22,.72);
+  backdrop-filter: blur(12px);
   font-size: 12px;
-  color: rgba(255, 255, 255, 0.82);
+  color: rgba(255, 255, 255, 0.9);
   text-shadow: 0 1px 4px #000;
 }
 
@@ -104,16 +110,38 @@ body.audio-ready #info span {
   display: block;
   width: 100vw;
   height: 100vh;
-  opacity: 0;
+  opacity: var(--person-opacity, 1);
   pointer-events: none;
-  filter: grayscale(0.35) contrast(1.16) brightness(1.08) drop-shadow(0 0 16px rgba(100, 220, 255, 0.62));
+  filter: grayscale(0.12) contrast(1.12) brightness(var(--person-brightness, 1.08)) drop-shadow(0 0 16px rgba(100, 220, 255, 0.62));
   mix-blend-mode: normal;
   transition: opacity 700ms ease;
 }
 
 body.camera-active #person-layer {
-  opacity: 1;
+  opacity: var(--person-opacity, 1);
 }
+
+/* Vista circular de respaldo: permite comprobar la señal aunque falle el recorte. */
+#hand-camera {
+  position: fixed;
+  z-index: 4;
+  right: 22px;
+  bottom: 22px;
+  display: none;
+  width: clamp(112px, 17vw, 210px);
+  height: clamp(112px, 17vw, 210px);
+  object-fit: cover;
+  object-position: center;
+  border-radius: 50%;
+  border: 2px solid rgba(170,230,255,.85);
+  box-shadow: 0 0 28px rgba(70,190,255,.35), 0 8px 30px rgba(0,0,0,.45);
+  transform: scaleX(-1);
+}
+body.camera-active #hand-camera { display: block; }
+
+.visual-control { display:flex; align-items:center; gap:6px; white-space:nowrap; }
+.visual-control input { width:88px; accent-color:#8bdcff; }
+#background-label { color:rgba(190,225,255,.95); }
 
 #credit {
   position: fixed;
@@ -129,12 +157,11 @@ body.camera-active #person-layer {
   text-shadow: 0 1px 4px #000;
 }
 
-@media (max-width: 600px) {
-  #interaction-controls {
-    align-items: flex-start;
-    flex-direction: column;
-    gap: 6px;
-  }
+@media (max-width: 700px) {
+  #interaction-controls { right: 10px; max-width: calc(100vw - 20px); }
+  #camera-status { flex-basis: 100%; }
+  .visual-control input { width: 70px; }
+  #hand-camera { right: 12px; bottom: 12px; width: 118px; height: 118px; }
 }
 
 
