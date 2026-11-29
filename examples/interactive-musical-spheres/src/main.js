@@ -31,6 +31,9 @@ let cameraStream = null;
 let handVideo = null;
 let personLayer = null;
 let personLayerContext = null;
+let personLayerTexture = null;
+let personLayerPlane = null;
+let lastSegmentationTime = -Infinity;
 let segmentationMaskCanvas = null;
 let segmentationMaskContext = null;
 let handTrackingActive = false;
@@ -191,6 +194,18 @@ function createCameraControls() {
   document.body.appendChild(personLayer);
   resizePersonLayer();
 
+  // Textura 3D: la silueta queda detrás de las esferas cercanas.
+  personLayerTexture = new THREE.CanvasTexture(personLayer);
+  personLayerTexture.colorSpace = THREE.SRGBColorSpace;
+  const personLayerMaterial = new THREE.MeshBasicMaterial({
+    map: personLayerTexture, transparent: true, depthTest: true,
+    depthWrite: false, side: THREE.DoubleSide
+  });
+  personLayerPlane = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), personLayerMaterial);
+  personLayerPlane.frustumCulled = false;
+  scene.add(personLayerPlane);
+  updatePersonLayerPlane();
+
   segmentationMaskCanvas = document.createElement('canvas');
   segmentationMaskContext = segmentationMaskCanvas.getContext('2d', { alpha: true });
   document.getElementById('camera-toggle').addEventListener('click', toggleHandCamera);
@@ -336,6 +351,16 @@ function resizePersonLayer() {
   personLayer.width = Math.max(1, Math.round(window.innerWidth * pixelRatio));
   personLayer.height = Math.max(1, Math.round(window.innerHeight * pixelRatio));
   personLayerContext.setTransform(1, 0, 0, 1, 0, 0);
+  updatePersonLayerPlane();
+}
+
+function updatePersonLayerPlane() {
+  if (!personLayerPlane || !camera) return;
+  const distance = 5;
+  const height = 2 * distance * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+  const width = height * camera.aspect;
+  personLayerPlane.scale.set(width, height, 1);
+  personLayerPlane.position.set(camera.position.x, camera.position.y, camera.position.z - distance);
 }
 
 function drawCover(context, source, sourceWidth, sourceHeight, targetWidth, targetHeight) {
@@ -353,6 +378,9 @@ function drawCover(context, source, sourceWidth, sourceHeight, targetWidth, targ
 
 function renderPersonLayer(timestamp) {
   if (!imageSegmenter || !personLayerContext || handVideo.readyState < 2) return;
+  // Limitar segmentación a 15 fps para evitar competir con el audio.
+  if (timestamp - lastSegmentationTime < 66) return;
+  lastSegmentationTime = timestamp;
 
   try {
     imageSegmenter.segmentForVideo(handVideo, timestamp, (result) => {
@@ -410,6 +438,7 @@ function renderPersonLayer(timestamp) {
       ctx.restore();
       ctx.filter = 'none';
       ctx.globalCompositeOperation = 'source-over';
+      if (personLayerTexture) personLayerTexture.needsUpdate = true;
       document.getElementById('camera-status').textContent = 'Silueta integrada · detección activa';
       mask.close?.();
       result.close?.();
@@ -554,6 +583,7 @@ function animate() {
   camera.position.x += (mouseX - camera.position.x) * 0.05;
   camera.position.y += (-mouseY - camera.position.y) * 0.05;
   camera.lookAt(scene.position);
+  updatePersonLayerPlane();
 
   for (let i = 0; i < spheres.length; i++) {
     const sphere = spheres[i];
