@@ -167,70 +167,87 @@ function createCameraControls() {
 async function toggleHandCamera() {
   const button = document.getElementById('camera-toggle');
   const status = document.getElementById('camera-status');
-  if (handTrackingActive) {
+
+  // Si hay un stream, el botón siempre permite apagarlo, aunque el detector haya fallado.
+  if (cameraStream) {
     handTrackingActive = false;
-    cameraStream?.getTracks().forEach(track => track.stop());
+    cameraStream.getTracks().forEach(track => track.stop());
     cameraStream = null;
+    handVideo.pause();
     handVideo.srcObject = null;
+    fingertipContacts.clear();
     button.textContent = 'Activar cámara';
     status.textContent = 'Cámara apagada · Mouse y teclado activos';
     return;
   }
 
   if (!navigator.mediaDevices?.getUserMedia) {
-    status.textContent = 'Cámara no disponible: abrí el proyecto desde localhost';
+    status.textContent = 'Este navegador no permite cámara aquí. Abrí la dirección localhost.';
     return;
   }
 
   button.disabled = true;
-  status.textContent = 'Esperando permiso de cámara…';
-  try {
-    // Primero se enciende la cámara: así el navegador muestra el permiso enseguida.
-    cameraStream = await navigator.mediaDevices.getUserMedia({
-      audio: false,
-      video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } }
-    });
-    handVideo.srcObject = cameraStream;
-    await handVideo.play();
-    status.textContent = 'Cámara encendida · preparando detector de manos…';
+  status.textContent = 'Solicitando acceso a la cámara…';
 
-    if (!handLandmarker) {
-      const vision = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/+esm');
-      const files = await vision.FilesetResolver.forVisionTasks(
-        'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm'
-      );
-      const handModel = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
-      const options = {
-        baseOptions: { modelAssetPath: handModel, delegate: 'GPU' },
-        runningMode: 'VIDEO',
-        numHands: 2
-      };
-      try {
-        handLandmarker = await vision.HandLandmarker.createFromOptions(files, options);
-      } catch (gpuError) {
-        console.warn('GPU no disponible para el seguimiento de manos; se usará CPU.', gpuError);
-        options.baseOptions.delegate = 'CPU';
-        handLandmarker = await vision.HandLandmarker.createFromOptions(files, options);
-      }
+  try {
+    // Pedimos video sin restricciones de resolución ni orientación para maximizar compatibilidad.
+    try {
+      cameraStream = await navigator.mediaDevices.getUserMedia({ audio: false, video: true });
+    } catch (firstError) {
+      console.warn('Primer intento de cámara fallido; probando configuración básica.', firstError);
+      cameraStream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 }, audio: false });
     }
 
-    handTrackingActive = true;
-    lastVideoTime = -1;
+    handVideo.srcObject = cameraStream;
+    await handVideo.play();
     button.textContent = 'Apagar cámara';
-    status.textContent = 'Manos activas · usá las puntas de los diez dedos';
-    trackHands();
+    status.textContent = 'Cámara encendida · cargando seguimiento de manos…';
+
+    // La cámara permanece encendida aunque falle la descarga del detector.
+    try {
+      if (!handLandmarker) {
+        const vision = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/+esm');
+        const files = await vision.FilesetResolver.forVisionTasks(
+          'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm'
+        );
+        const handModel = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+        const options = {
+          baseOptions: { modelAssetPath: handModel, delegate: 'GPU' },
+          runningMode: 'VIDEO',
+          numHands: 2
+        };
+        try {
+          handLandmarker = await vision.HandLandmarker.createFromOptions(files, options);
+        } catch (gpuError) {
+          console.warn('GPU no disponible; se probará CPU.', gpuError);
+          options.baseOptions.delegate = 'CPU';
+          handLandmarker = await vision.HandLandmarker.createFromOptions(files, options);
+        }
+      }
+
+      handTrackingActive = true;
+      lastVideoTime = -1;
+      status.textContent = 'Cámara y manos activas · usá las puntas de los diez dedos';
+      trackHands();
+    } catch (detectorError) {
+      console.error('La cámara funciona, pero no se pudo cargar el detector de manos:', detectorError);
+      handTrackingActive = false;
+      status.textContent = 'Cámara encendida; falló el detector de manos. Revisá Internet/CDN y la consola (F12).';
+    }
   } catch (error) {
-    console.error('Error al activar la cámara o el detector:', error);
+    console.error('No se pudo iniciar la cámara:', error);
     cameraStream?.getTracks().forEach(track => track.stop());
     cameraStream = null;
     handVideo.srcObject = null;
     const detail = error?.name === 'NotAllowedError'
-      ? 'Permiso denegado: habilitá la cámara para este sitio'
+      ? 'Chrome bloqueó el permiso. Permití Cámara en Configuración del sitio.'
       : error?.name === 'NotFoundError'
-        ? 'No se encontró una cámara conectada'
-        : error?.message
-          ? 'Error de cámara/detector: ' + error.message.slice(0, 90)
-          : 'No se pudo iniciar la cámara. Revisá el permiso del navegador.';
+        ? 'Windows no detecta una cámara conectada.'
+        : error?.name === 'NotReadableError'
+          ? 'La cámara está ocupada por otra aplicación.'
+          : error?.name === 'OverconstrainedError'
+            ? 'La cámara rechazó la configuración de video.'
+            : 'Error al iniciar cámara: ' + (error?.message || error?.name || 'desconocido');
     status.textContent = detail;
   } finally {
     button.disabled = false;
