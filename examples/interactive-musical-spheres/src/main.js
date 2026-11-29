@@ -271,7 +271,7 @@ async function toggleHandCamera() {
         }
 
         if (!imageSegmenter) {
-          const personModel = 'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/1/selfie_segmenter.tflite';
+          const personModel = 'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter_landscape/float16/latest/selfie_segmenter_landscape.tflite';
           const segmentOptions = {
             baseOptions: { modelAssetPath: personModel, delegate: 'GPU' },
             runningMode: 'VIDEO',
@@ -345,7 +345,7 @@ function renderPersonLayer(timestamp) {
 
   try {
     imageSegmenter.segmentForVideo(handVideo, timestamp, (result) => {
-      const mask = result.confidenceMasks?.[0];
+      const mask = result.confidenceMasks?.[1] || result.confidenceMasks?.[0];
       if (!mask) return;
 
       const maskWidth = mask.width;
