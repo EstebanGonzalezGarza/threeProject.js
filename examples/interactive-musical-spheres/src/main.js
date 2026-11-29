@@ -39,6 +39,8 @@ const fingertipContacts = new Map();
 const handInteractionPoints = [];
 const interactionPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
 const handWorldPoint = new THREE.Vector3();
+const interactionRaycaster = new THREE.Raycaster();
+const interactionDepthPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
 let previousAnimationTime = 0;
 let backgroundIndex = 0;
 let backgroundTextures = [];
@@ -274,7 +276,7 @@ function createCameraControls() {
   handVideo.setAttribute('webkit-playsinline', 'true');
   // Vista circular de respaldo: siempre permite ubicarse aunque la máscara falle.
   handVideo.muted = true;
-  handVideo.style.display = 'block';
+  handVideo.style.display = '';
   document.body.appendChild(handVideo);
 
   personLayer = document.createElement('canvas');
@@ -540,9 +542,7 @@ function trackHands() {
         const tip = landmarks[landmarkIndex];
         pointer.set(1 - tip.x * 2, 1 - tip.y * 2);
         raycaster.setFromCamera(pointer, camera);
-        if (raycaster.ray.intersectPlane(interactionPlane, handWorldPoint)) {
-          handInteractionPoints.push(handWorldPoint.clone());
-        }
+        handInteractionPoints.push(pointer.clone());
         const hits = raycaster.intersectObjects(spheres, false);
         const sphere = hits.length ? hits[0].object : null;
         const previous = fingertipContacts.get(contactId);
@@ -666,18 +666,23 @@ function animate() {
     let forceY = 0;
     let strongestInfluence = 0;
 
-    for (const handPoint of handInteractionPoints) {
-      const dx = sphere.position.x - handPoint.x;
-      const dy = sphere.position.y - handPoint.y;
+    // Proyectamos cada dedo al mismo plano de profundidad de esta esfera.
+    // Así la interacción no queda limitada al plano z=0 ni a una zona fuera de alcance.
+    for (const handNdc of handInteractionPoints) {
+      interactionRaycaster.setFromCamera(handNdc, camera);
+      interactionDepthPlane.constant = -sphere.position.z;
+      if (!interactionRaycaster.ray.intersectPlane(interactionDepthPlane, handWorldPoint)) continue;
+      const dx = sphere.position.x - handWorldPoint.x;
+      const dy = sphere.position.y - handWorldPoint.y;
       const distance = Math.sqrt(dx * dx + dy * dy);
-      const radius = 3.0;
+      const depth = Math.max(0.1, camera.position.z - sphere.position.z);
+      const radius = THREE.MathUtils.clamp(depth * 0.62, 0.65, 3.8);
       if (distance > 0.001 && distance < radius) {
-        const depthWeight = 0.48 + 0.52 * Math.exp(-Math.abs(sphere.position.z) * 0.16);
-        const influence = (1 - distance / radius) * depthWeight;
+        const influence = 1 - distance / radius;
         if (influence > strongestInfluence) {
           strongestInfluence = influence;
-          forceX = (dx / distance) * influence * 22;
-          forceY = (dy / distance) * influence * 22;
+          forceX = (dx / distance) * influence * 30;
+          forceY = (dy / distance) * influence * 30;
         }
       }
     }
