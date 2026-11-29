@@ -44,7 +44,7 @@ function init() {
     0.01,
     100
   );
-  camera.position.z = 10.5;
+  camera.position.z = 3;
 
   const path = '../textures/cube/pisa/';
   const format = '.png';
@@ -89,8 +89,8 @@ function init() {
     mesh.userData.flash = 0;
 
     mesh.position.x = Math.random() * 10 - 5;
-    mesh.position.y = Math.random() * 8 - 4;
-    mesh.position.z = Math.random() * 8 - 4;
+    mesh.position.y = Math.random() * 10 - 5;
+    mesh.position.z = Math.random() * 10 - 5;
 
     const scale = Math.random() * 3 + 1;
     mesh.scale.setScalar(scale);
@@ -461,14 +461,8 @@ function animate() {
 
   for (let i = 0; i < spheres.length; i++) {
     const sphere = spheres[i];
-    // Órbitas tridimensionales amplias: las esferas ocupan profundidad y todo el campo visual.
-    const phase = i * 0.31;
-    const radiusX = 3.8 + (i % 5) * 0.32;
-    const radiusY = 2.4 + (i % 7) * 0.25;
-    const radiusZ = 2.0 + (i % 6) * 0.38;
-    sphere.position.x = radiusX * Math.cos(timer * 0.55 + phase);
-    sphere.position.y = radiusY * Math.sin(timer * 0.48 + i * 0.27);
-    sphere.position.z = radiusZ * Math.sin(timer * 0.36 + i * 0.19);
+    sphere.position.x = 5 * Math.cos(timer + i);
+    sphere.position.y = 5 * Math.sin(timer + i * 1.1);
 
     // Destello cromático sutil y breve; vuelve suavemente al acabado original.
     sphere.userData.flash *= 0.94;
