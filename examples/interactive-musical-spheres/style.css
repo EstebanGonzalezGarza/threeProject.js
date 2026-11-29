@@ -121,23 +121,8 @@ body.camera-active #person-layer {
   opacity: var(--person-opacity, 1);
 }
 
-/* Vista circular de respaldo: permite comprobar la señal aunque falle el recorte. */
-#hand-camera {
-  position: fixed;
-  z-index: 4;
-  right: 22px;
-  bottom: 22px;
-  display: none;
-  width: clamp(112px, 17vw, 210px);
-  height: clamp(112px, 17vw, 210px);
-  object-fit: cover;
-  object-position: center;
-  border-radius: 50%;
-  border: 2px solid rgba(170,230,255,.85);
-  box-shadow: 0 0 28px rgba(70,190,255,.35), 0 8px 30px rgba(0,0,0,.45);
-  transform: scaleX(-1);
-}
-body.camera-active #hand-camera { display: block; }
+/* La etiqueta video es solo una fuente interna para MediaPipe, no una vista en pantalla. */
+#hand-camera { display: none !important; }
 
 .visual-control { display:flex; align-items:center; gap:6px; white-space:nowrap; }
 .visual-control input { width:88px; accent-color:#8bdcff; }
@@ -161,7 +146,6 @@ body.camera-active #hand-camera { display: block; }
   #interaction-controls { right: 10px; max-width: calc(100vw - 20px); }
   #camera-status { flex-basis: 100%; }
   .visual-control input { width: 70px; }
-  #hand-camera { right: 12px; bottom: 12px; width: 118px; height: 118px; }
 }
 
 
