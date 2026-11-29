@@ -15,6 +15,12 @@ canvas {
   display: block;
 }
 
+body > canvas {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+}
+
 #info {
   position: fixed;
   z-index: 2;
@@ -100,13 +106,13 @@ body.audio-ready #info span {
   height: 100vh;
   opacity: 0;
   pointer-events: none;
-  filter: grayscale(0.72) contrast(1.12) brightness(0.9);
-  mix-blend-mode: screen;
+  filter: grayscale(0.35) contrast(1.16) brightness(1.08) drop-shadow(0 0 16px rgba(100, 220, 255, 0.62));
+  mix-blend-mode: normal;
   transition: opacity 700ms ease;
 }
 
 body.camera-active #person-layer {
-  opacity: 0.82;
+  opacity: 1;
 }
 
 #credit {
