@@ -174,7 +174,7 @@ function onKeyDown(event) {
 function createCameraControls() {
   const controls = document.createElement('div');
   controls.id = 'interaction-controls';
-  controls.innerHTML = '<button id="camera-toggle" type="button">Activar cámara</button><label id="person-opacity-control" for="person-opacity"><span>Transparencia</span><input id="person-opacity" type="range" min="10" max="60" value="28" step="1" aria-label="Transparencia de la silueta"></label><span id="camera-status" aria-live="polite" hidden></span>';
+  controls.innerHTML = '<button id="camera-toggle" type="button">Activar cámara</button><label id="person-opacity-control" for="person-opacity"><span>Transparencia</span><input id="person-opacity" type="range" min="40" max="90" value="72" step="1" aria-label="Transparencia de la silueta"></label><span id="camera-status" aria-live="polite" hidden></span>';
   document.body.appendChild(controls);
   handVideo = document.createElement('video');
   handVideo.id = 'hand-camera';
@@ -211,7 +211,7 @@ function createCameraControls() {
   document.getElementById('camera-toggle').addEventListener('click', toggleHandCamera);
   const opacityControl = document.getElementById('person-opacity');
   opacityControl.addEventListener('input', () => {
-    if (personLayerPlane) personLayerPlane.material.opacity = Number(opacityControl.value) / 100;
+    if (personLayerPlane) personLayerPlane.material.opacity = 1 - Number(opacityControl.value) / 100;
   });
   document.addEventListener('keydown', onKeyDown);
 }
