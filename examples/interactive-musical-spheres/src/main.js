@@ -25,6 +25,13 @@ let echoFeedback = null;
 let echoWet = null;
 let audioReady = false;
 
+let handLandmarker = null;
+let cameraStream = null;
+let handVideo = null;
+let handTrackingActive = false;
+let lastVideoTime = -1;
+const fingertipContacts = new Map();
+
 document.addEventListener('pointermove', onPointerMove, { passive: true });
 document.addEventListener('pointerdown', onPointerDown);
 
@@ -144,13 +151,6 @@ function onKeyDown(event) {
     activateSphere(spheres[keyMap[event.key]]);
   }
 }
-
-let handLandmarker = null;
-let cameraStream = null;
-let handVideo = null;
-let handTrackingActive = false;
-let lastVideoTime = -1;
-const fingertipContacts = new Map();
 
 function createCameraControls() {
   const controls = document.createElement('div');
