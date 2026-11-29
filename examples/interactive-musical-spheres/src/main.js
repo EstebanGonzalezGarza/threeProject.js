@@ -50,15 +50,19 @@ function init() {
     path + 'nz' + format
   ];
 
+  scene = new THREE.Scene();
+  // Fondo visible desde el primer fotograma, incluso si falla la textura externa.
+  scene.background = new THREE.Color(0x080b14);
+
   const textureCube = new THREE.CubeTextureLoader().load(
     textureUrls,
-    () => document.body.classList.add('environment-ready'),
+    (texture) => {
+      scene.background = texture;
+      document.body.classList.add('environment-ready');
+    },
     undefined,
     (error) => console.error('No se pudo cargar el entorno cúbico de Pisa:', error)
   );
-
-  scene = new THREE.Scene();
-  scene.background = textureCube;
 
   const geometry = new THREE.SphereGeometry(0.1, 32, 16);
 
@@ -77,9 +81,9 @@ function init() {
     );
     mesh.userData.flash = 0;
 
-    mesh.position.x = Math.random() * 10 - 5;
-    mesh.position.y = Math.random() * 10 - 5;
-    mesh.position.z = Math.random() * 10 - 5;
+    mesh.position.x = Math.random() * 2.4 - 1.2;
+    mesh.position.y = Math.random() * 2.4 - 1.2;
+    mesh.position.z = Math.random() * 2.4 - 1.2;
 
     const scale = Math.random() * 3 + 1;
     mesh.scale.setScalar(scale);
@@ -454,8 +458,8 @@ function animate() {
 
   for (let i = 0; i < spheres.length; i++) {
     const sphere = spheres[i];
-    sphere.position.x = 5 * Math.cos(timer + i);
-    sphere.position.y = 5 * Math.sin(timer + i * 1.1);
+    sphere.position.x = 1.35 * Math.cos(timer + i * 0.17);
+    sphere.position.y = 1.35 * Math.sin(timer + i * 0.19);
 
     // Destello cromático sutil y breve; vuelve suavemente al acabado original.
     sphere.userData.flash *= 0.94;
