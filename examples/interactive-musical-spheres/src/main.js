@@ -377,7 +377,7 @@ async function toggleHandCamera() {
         }
 
         if (!imageSegmenter) {
-          const personModel = 'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float16/latest/selfie_multiclass_256x256.tflite';
+          const personModel = 'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/latest/selfie_multiclass_256x256.tflite';
           const segmentOptions = {
             baseOptions: { modelAssetPath: personModel, delegate: 'GPU' },
             runningMode: 'VIDEO',
@@ -508,6 +508,7 @@ function renderPersonLayer(timestamp) {
       // Selfie Multiclass: 0 fondo; 1 pelo; 2 piel corporal; 3 rostro;
       // 4 ropa; 5 accesorios. Se unen las cinco clases de primer plano.
       const classArrays = masks.map(mask => mask?.getAsFloat32Array?.() || null);
+      const fallbackValues = masks[0]?.getAsFloat32Array?.() || null;
       const categoryValues = categoryMask?.getAsUint8Array?.() || null;
       const pixelCount = maskWidth * maskHeight;
       const imageData = segmentationMaskContext.createImageData(maskWidth, maskHeight);
@@ -521,8 +522,7 @@ function renderPersonLayer(timestamp) {
         } else if (categoryValues) {
           confidence = categoryValues[i] === 0 ? 0 : 1;
         } else {
-          const values = masks[0]?.getAsFloat32Array?.();
-          confidence = values ? values[i] : 0;
+          confidence = fallbackValues ? fallbackValues[i] : 0;
         }
 
         // Transición suave en el borde sin expandir el fondo.
@@ -615,12 +615,18 @@ async function updateDepthMap(timestamp) {
   try {
     // Inferencia reducida: conserva proporción de cámara y limita el coste por fotograma.
     const inputWidth = 320;
-    const inputHeight = Math.max(192, Math.round(inputWidth * handVideo.videoHeight / handVideo.videoWidth));
+    const inputHeight = Math.max(192, Math.round(inputWidth * window.innerHeight / window.innerWidth));
     if (depthInputCanvas.width !== inputWidth || depthInputCanvas.height !== inputHeight) {
       depthInputCanvas.width = inputWidth;
       depthInputCanvas.height = inputHeight;
     }
-    depthInputContext.drawImage(handVideo, 0, 0, inputWidth, inputHeight);
+    // Mismo encuadre cover y espejo que la textura de persona: el mapa de
+    // profundidad queda registrado píxel a píxel con la silueta visible.
+    depthInputContext.save();
+    depthInputContext.translate(inputWidth, 0);
+    depthInputContext.scale(-1, 1);
+    drawCover(depthInputContext, handVideo, handVideo.videoWidth, handVideo.videoHeight, inputWidth, inputHeight);
+    depthInputContext.restore();
     const output = await depthEstimator(depthInputCanvas);
     const tensor = output?.predicted_depth;
     if (!tensor?.data || !tensor?.dims?.length) return;
@@ -648,19 +654,23 @@ async function updateDepthMap(timestamp) {
       smoothedDepth = new Float32Array(depthWidth * depthHeight);
     }
     const depthImage = depthContext.createImageData(depthWidth, depthHeight);
-    for (let i = 0; i < count; i++) {
-      // Depth Anything entrega profundidad relativa, no metros. Se normaliza
-      // para desplazar la superficie dentro del volumen de las esferas.
-      const normalized = THREE.MathUtils.clamp((values[i] - min) / (max - min), 0, 1);
-      const previous = smoothedDepth?.[i] ?? normalized;
-      const stable = previous * 0.62 + normalized * 0.38;
-      smoothedDepth[i] = stable;
-      const gray = Math.round(stable * 255);
-      const offset = i * 4;
-      depthImage.data[offset] = gray;
-      depthImage.data[offset + 1] = gray;
-      depthImage.data[offset + 2] = gray;
-      depthImage.data[offset + 3] = 255;
+    for (let y = 0; y < depthHeight; y++) {
+      for (let x = 0; x < depthWidth; x++) {
+        const sourceIndex = y * depthWidth + x;
+        const destinationIndex = y * depthWidth + (depthWidth - 1 - x);
+        // Depth Anything entrega profundidad relativa, no metros. Se normaliza
+        // para desplazar la superficie dentro del volumen de las esferas.
+        const normalized = THREE.MathUtils.clamp((values[sourceIndex] - min) / (max - min), 0, 1);
+        const previous = smoothedDepth?.[sourceIndex] ?? normalized;
+        const stable = previous * 0.62 + normalized * 0.38;
+        smoothedDepth[sourceIndex] = stable;
+        const gray = Math.round(stable * 255);
+        const offset = destinationIndex * 4;
+        depthImage.data[offset] = gray;
+        depthImage.data[offset + 1] = gray;
+        depthImage.data[offset + 2] = gray;
+        depthImage.data[offset + 3] = 255;
+      }
     }
     depthContext.putImageData(depthImage, 0, 0);
     depthTexture.needsUpdate = true;
