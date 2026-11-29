@@ -94,24 +94,8 @@ body.audio-ready #info span {
   line-height: 1.4;
 }
 
-/* Capa de persona recortada: el fondo de la cámara ya es transparente. */
-#person-layer {
-  position: fixed;
-  z-index: 2;
-  inset: 0;
-  display: block;
-  width: 100vw;
-  height: 100vh;
-  opacity: var(--person-opacity, 1);
-  pointer-events: none;
-  filter: grayscale(0.12) contrast(1.12) brightness(var(--person-brightness, 1.08)) drop-shadow(0 0 16px rgba(100, 220, 255, 0.62));
-  mix-blend-mode: normal;
-  transition: opacity 700ms ease;
-}
-
-body.camera-active #person-layer {
-  opacity: var(--person-opacity, 1);
-}
+/* El canvas de segmentación es una textura interna de Three.js, no una capa 2D. */
+#person-layer { display: none !important; }
 
 /* La etiqueta video es solo una fuente interna para MediaPipe, no una vista en pantalla. */
 #hand-camera { display: none !important; }
