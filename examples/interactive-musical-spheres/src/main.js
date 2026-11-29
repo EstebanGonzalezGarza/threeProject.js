@@ -9,6 +9,7 @@ let effect;
 const spheres = [];
 const raycaster = new THREE.Raycaster();
 const pointer = new THREE.Vector2();
+const baseSphereColor = new THREE.Color(0xffffff);
 
 let mouseX = 0;
 let mouseY = 0;
@@ -121,6 +122,7 @@ async function onPointerDown(event) {
   selectedSphere.userData.flash = 1;
 
   if (!audioContext) initAudio();
+  if (!audioContext) return;
 
   if (audioContext.state === 'suspended') {
     await audioContext.resume();
@@ -230,7 +232,7 @@ function animate() {
     // Destello cromático sutil y breve; vuelve suavemente al acabado original.
     sphere.userData.flash *= 0.94;
     sphere.material.color.lerpColors(
-      new THREE.Color(0xffffff),
+      baseSphereColor,
       sphere.userData.tint,
       sphere.userData.flash * 0.72
     );
