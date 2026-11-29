@@ -2,27 +2,25 @@
 <html lang="es">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#080817">
-  <title>Musical Spheres — Three.js</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#000000">
+  <title>Musical Spheres — Three.js Parallax Barrier</title>
   <link rel="stylesheet" href="./style.css">
   <script type="importmap">
-    {"imports":{"three":"../../build/three.module.js"}}
+    {
+      "imports": {
+        "three": "../../build/three.module.js",
+        "three/addons/": "../../examples/jsm/"
+      }
+    }
   </script>
 </head>
 <body>
-  <video id="camera" autoplay playsinline muted></video>
-  <div id="stage"></div>
-  <header class="hud">
-    <div><span class="eyebrow">INTERACTIVE AUDIOVISUAL ENVIRONMENT</span><h1>Musical <i>Spheres</i></h1></div>
-    <div id="status" role="status">Experiencia en espera</div>
-  </header>
-  <section class="intro" id="intro">
-    <p>Un universo de esferas iridiscentes que responde al movimiento, al tacto y al sonido.</p>
-    <button id="start">Activar experiencia</button>
-    <small>La cámara y el micrófono son opcionales. El procesamiento se realiza en este navegador.</small>
-  </section>
-  <footer><span>Arrastrá para explorar</span><span>Click: crear esfera</span><span>Micrófono: soplar para impulsar</span></footer>
+  <div id="info">
+    <a href="https://threejs.org" target="_blank" rel="noreferrer">three.js</a>
+    — effects — parallax barrier
+    <span>Click para activar el sonido</span>
+  </div>
   <script type="module" src="./src/main.js"></script>
 </body>
 </html>
