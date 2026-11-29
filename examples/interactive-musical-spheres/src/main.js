@@ -158,7 +158,9 @@ function createCameraControls() {
   handVideo.autoplay = true;
   handVideo.playsInline = true;
   handVideo.muted = true;
-  handVideo.setAttribute('aria-hidden', 'true');
+  handVideo.setAttribute('aria-label', 'Vista previa de la cámara');
+  handVideo.setAttribute('webkit-playsinline', 'true');
+  handVideo.style.display = 'block';
   document.body.appendChild(handVideo);
   document.getElementById('camera-toggle').addEventListener('click', toggleHandCamera);
   document.addEventListener('keydown', onKeyDown);
@@ -199,9 +201,26 @@ async function toggleHandCamera() {
     }
 
     handVideo.srcObject = cameraStream;
-    await handVideo.play();
+    await new Promise((resolve, reject) => {
+      const timeout = window.setTimeout(() => reject(new Error('La cámara no entregó imagen en 8 segundos')), 8000);
+      handVideo.onloadedmetadata = () => {
+        handVideo.play().then(() => {
+          window.clearTimeout(timeout);
+          resolve();
+        }).catch(error => {
+          window.clearTimeout(timeout);
+          reject(error);
+        });
+      };
+    });
+    const videoTrack = cameraStream.getVideoTracks()[0];
+    if (videoTrack) {
+      videoTrack.onended = () => { status.textContent = 'La cámara se desconectó.'; };
+      videoTrack.onmute = () => { status.textContent = 'La cámara está activa pero Windows no entrega video.'; };
+      videoTrack.onunmute = () => { status.textContent = 'Señal de cámara recibida · cargando detector…'; };
+    }
     button.textContent = 'Apagar cámara';
-    status.textContent = 'Cámara encendida · cargando seguimiento de manos…';
+    status.textContent = 'Video recibido (' + handVideo.videoWidth + ' × ' + handVideo.videoHeight + ') · cargando detector…';
 
     // La cámara permanece encendida aunque falle la descarga del detector.
     try {
@@ -239,6 +258,7 @@ async function toggleHandCamera() {
     cameraStream?.getTracks().forEach(track => track.stop());
     cameraStream = null;
     handVideo.srcObject = null;
+    handVideo.onloadedmetadata = null;
     const detail = error?.name === 'NotAllowedError'
       ? 'Chrome bloqueó el permiso. Permití Cámara en Configuración del sitio.'
       : error?.name === 'NotFoundError'
