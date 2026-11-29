@@ -92,19 +92,28 @@ body.audio-ready #info span {
 
 #hand-camera {
   position: fixed;
-  z-index: 9999;
-  right: 16px;
-  top: 64px;
+  z-index: 1;
+  inset: 0;
   display: block;
-  width: 320px;
-  height: 240px;
-  opacity: 1;
-  object-fit: contain;
+  width: 100vw;
+  height: 100vh;
+  opacity: 0;
+  object-fit: cover;
+  object-position: center;
   transform: scaleX(-1);
-  border: 2px solid #fff;
-  border-radius: 10px;
+  border: 0;
+  border-radius: 0;
   pointer-events: none;
-  background: #202020;
+  background: transparent;
+  filter: grayscale(1) contrast(1.15) brightness(0.78);
+  mix-blend-mode: screen;
+  -webkit-mask-image: radial-gradient(ellipse at center, #000 35%, rgba(0,0,0,0.82) 62%, transparent 100%);
+  mask-image: radial-gradient(ellipse at center, #000 35%, rgba(0,0,0,0.82) 62%, transparent 100%);
+  transition: opacity 700ms ease;
+}
+
+body.camera-active #hand-camera {
+  opacity: 0.22;
 }
 
 #credit {
@@ -129,12 +138,4 @@ body.audio-ready #info span {
   }
 }
 
-@media (max-width: 600px) {
-  #hand-camera {
-    width: 160px;
-    height: 120px;
-    top: 58px;
-    top: 12px;
-    right: 12px;
-  }
-}
+
